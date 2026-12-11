@@ -2,15 +2,16 @@
 
 import type { Language } from './languages';
 
-export type Provider = 'realDebrid' | 'torBox' | 'allDebrid';
+export type Provider = 'realDebrid' | 'torBox' | 'allDebrid' | 'pikPak';
 export const PROVIDERS: { id: Provider; label: string }[] = [
   { id: 'realDebrid', label: 'Real-Debrid' },
   { id: 'torBox', label: 'TorBox' },
-  { id: 'allDebrid', label: 'AllDebrid' }
+  { id: 'allDebrid', label: 'AllDebrid' },
+  { id: 'pikPak', label: 'PikPak' }
 ];
 export const providerLabel = (provider: Provider) => PROVIDERS.find((p) => p.id === provider)?.label ?? provider;
 /** Two-letter tag for tight spots (grid tiles, queue rows). */
-export const providerShort = (provider: Provider) => ({ realDebrid: 'RD', torBox: 'TB', allDebrid: 'AD' })[provider] ?? provider;
+export const providerShort = (provider: Provider) => ({ realDebrid: 'RD', torBox: 'TB', allDebrid: 'AD', pikPak: 'PP' })[provider] ?? provider;
 
 /** A message the UI translates: `key` is the Vietnamese source text. */
 export interface Msg {
@@ -114,6 +115,8 @@ export interface Settings {
   libraryProviders: Provider[];
   /** Reuse `libraryProviders` without asking. */
   rememberLibraryProviders: boolean;
+  /** PikPak CLI executable; empty searches PATH and the installer folders. */
+  pikpakCliPath: string;
 }
 
 export interface UpdateInfo {
@@ -166,6 +169,57 @@ export interface TorBoxAccount {
   downloadedBytes: number | null;
   uploadedBytes: number | null;
   warning: Msg | null;
+}
+
+/** Monthly Connected Apps usage for one traffic dimension, from PikPak's `RateLimit-Quota-*` headers. */
+export interface PikPakQuota {
+  dimension: string;
+  usedBytes: number | null;
+  limitBytes: number | null;
+  reset: string | null;
+}
+
+export interface PikPakAccount {
+  account: string;
+  name: string | null;
+  email: string | null;
+  plan: string;
+  premium: boolean;
+  expiresAt: string | null;
+  storageUsedBytes: number | null;
+  storageLimitBytes: number | null;
+  storageTrashBytes: number | null;
+  storageUnlimited: boolean;
+  quotas: PikPakQuota[];
+  limits: { key: string; used: string | null; limit: string | null }[];
+  warning: Msg | null;
+}
+
+/** One item in the PikPak recycle bin. */
+export interface PikPakTrashItem {
+  id: string;
+  name: string;
+  folder: boolean;
+  /** `null` for folders. */
+  bytes: number | null;
+  /** When PikPak deletes it for good, not when it was moved to the recycle bin. */
+  purgeAt: string | null;
+}
+
+export interface PikPakStatus {
+  cliPath: string | null;
+  version: string | null;
+  signedIn: boolean;
+  hasToken: boolean;
+  error: Msg | null;
+}
+
+export interface DeviceLogin {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
 }
 
 export interface Snapshot {

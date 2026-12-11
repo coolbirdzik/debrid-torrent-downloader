@@ -3,15 +3,17 @@
 
 mod alldebrid;
 mod http;
+pub mod pikpak;
 mod realdebrid;
 mod torbox;
 
 pub use alldebrid::AllDebrid;
+pub use pikpak::PikPak;
 pub use realdebrid::RealDebrid;
 pub use torbox::TorBox;
 
 use crate::error::Result;
-use crate::models::{CloudKind, Provider, RemoteTorrent, TorBoxAccount, TorrentInfo, Unrestricted, User};
+use crate::models::{CloudKind, PikPakAccount, PikPakTrashItem, Provider, RemoteTorrent, TorBoxAccount, TorrentInfo, Unrestricted, User};
 use async_trait::async_trait;
 use std::sync::Arc;
 use std::time::Duration;
@@ -100,6 +102,15 @@ pub trait Debrid: Send + Sync {
     async fn torbox_account(&self) -> Result<TorBoxAccount> {
         Err(crate::error::Error::invalid("TorBox account information is unavailable for this provider."))
     }
+    async fn pikpak_account(&self) -> Result<PikPakAccount> {
+        Err(crate::error::Error::invalid("PikPak account information is unavailable for this provider."))
+    }
+    async fn pikpak_trash(&self) -> Result<Vec<PikPakTrashItem>> {
+        Err(crate::error::Error::invalid("The recycle bin is unavailable for this provider."))
+    }
+    async fn pikpak_restore(&self, _ids: &[String]) -> Result<()> {
+        Err(crate::error::Error::invalid("The recycle bin is unavailable for this provider."))
+    }
 }
 
 pub fn create(provider: Provider, http: reqwest::Client, token: &str, base_url: Option<&str>, timing: Timing) -> Arc<dyn Debrid> {
@@ -107,5 +118,13 @@ pub fn create(provider: Provider, http: reqwest::Client, token: &str, base_url: 
         Provider::RealDebrid => Arc::new(RealDebrid::new(http, token, base_url, timing)),
         Provider::TorBox => Arc::new(TorBox::new(http, token, base_url, timing)),
         Provider::AllDebrid => Arc::new(AllDebrid::new(http, token, base_url, timing)),
+        // PikPak runs through its CLI, never over HTTP; the app passes its own session folder through `pikpak_client`.
+        Provider::PikPak => pikpak_client(None, None, token),
     }
+}
+
+/// A PikPak client that runs the CLI at `exe` (or the one found on this machine) with its session in `home`.
+pub fn pikpak_client(exe: Option<std::path::PathBuf>, home: Option<std::path::PathBuf>, token: &str) -> Arc<dyn Debrid> {
+    let exe = exe.or_else(|| pikpak::PikPakCli::locate(None));
+    Arc::new(PikPak::new(Arc::new(pikpak::PikPakCli::new(exe, home, Some(token.to_string())))))
 }

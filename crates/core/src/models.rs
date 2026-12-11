@@ -11,6 +11,7 @@ pub enum Provider {
     RealDebrid,
     TorBox,
     AllDebrid,
+    PikPak,
 }
 
 impl Provider {
@@ -19,6 +20,7 @@ impl Provider {
             Provider::TorBox => "TorBox",
             Provider::AllDebrid => "AllDebrid",
             Provider::RealDebrid => "Real-Debrid",
+            Provider::PikPak => "PikPak",
         }
     }
     pub fn token_page(self) -> &'static str {
@@ -26,6 +28,8 @@ impl Provider {
             Provider::TorBox => "https://torbox.app/settings",
             Provider::AllDebrid => "https://alldebrid.com/apikeys/",
             Provider::RealDebrid => "https://real-debrid.com/apitoken",
+            // Account & Security, where Connected Apps and Personal Access Tokens are managed.
+            Provider::PikPak => "https://mypikpak.com/drive/account/basic",
         }
     }
 }
@@ -228,6 +232,60 @@ pub struct TorBoxAccount {
     pub warning: Option<Msg>,
 }
 
+/// One traffic dimension of the Connected Apps cap (Cloud Download, Downstream or Upload), as PikPak reports it in the
+/// `RateLimit-Quota-*` response headers. Values are never derived from plan prices or help-center examples.
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PikPakQuota {
+    /// The header suffix, lower case (for example `downstream`).
+    pub dimension: String,
+    pub used_bytes: Option<u64>,
+    pub limit_bytes: Option<u64>,
+    /// When the dimension resets, as the service sent it (a date or a timestamp).
+    pub reset: Option<String>,
+}
+
+/// An extra limit from `pikpak auth status` (`additional_quotas`), already formatted for display.
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PikPakLimit {
+    pub key: String,
+    pub used: Option<String>,
+    pub limit: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PikPakAccount {
+    pub account: String,
+    pub name: Option<String>,
+    pub email: Option<String>,
+    pub plan: String,
+    pub premium: bool,
+    pub expires_at: Option<String>,
+    pub storage_used_bytes: Option<u64>,
+    pub storage_limit_bytes: Option<u64>,
+    pub storage_trash_bytes: Option<u64>,
+    pub storage_unlimited: bool,
+    /// Monthly Connected Apps usage per traffic dimension; empty when PikPak sent no quota headers.
+    pub quotas: Vec<PikPakQuota>,
+    pub limits: Vec<PikPakLimit>,
+    pub warning: Option<Msg>,
+}
+
+/// One item in the PikPak recycle bin.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PikPakTrashItem {
+    pub id: String,
+    pub name: String,
+    pub folder: bool,
+    /// `None` for folders (PikPak shows no size for them).
+    pub bytes: Option<u64>,
+    /// When PikPak deletes the item for good (RFC 3339), not when it was moved to the recycle bin.
+    pub purge_at: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unrestricted {
     pub filename: String,
@@ -338,6 +396,8 @@ pub struct Settings {
     pub library_providers: Vec<Provider>,
     /// Reuse `library_providers` without asking when torrents are added to the Library.
     pub remember_library_providers: bool,
+    /// The PikPak CLI executable; empty looks for it on PATH and in the installer's folders.
+    pub pikpak_cli_path: String,
 }
 
 impl Default for Settings {
@@ -358,6 +418,7 @@ impl Default for Settings {
             check_updates: true,
             library_providers: Vec::new(),
             remember_library_providers: false,
+            pikpak_cli_path: String::new(),
         }
     }
 }

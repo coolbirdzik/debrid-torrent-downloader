@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { AccountInfo, AddResult, CloudKind, CloudUpdate, DeleteOutcome, Draft, Job, LibraryPatch, LibraryRemoval, Marks, Msg, Provider, RemoteTorrent, Settings, Snapshot, StreamList, StreamSource, TorBoxAccount, UpdateInfo, User } from './types';
+import type { AccountInfo, AddResult, CloudKind, CloudUpdate, DeleteOutcome, DeviceLogin, Draft, Job, LibraryPatch, LibraryRemoval, Marks, Msg, PikPakAccount, PikPakStatus, PikPakTrashItem, Provider, RemoteTorrent, Settings, Snapshot, StreamList, StreamSource, TorBoxAccount, UpdateInfo, User } from './types';
 
 /** The backend rejects with `{ key, args }`; anything else (a runtime failure) becomes a plain message. */
 export function toMsg(error: unknown): Msg {
@@ -36,6 +36,15 @@ export const api = {
   queueRemove: (ids: string[]) => call<string[]>('queue_remove', { ids }),
   queueClear: (onlyCompleted: boolean) => call<string[]>('queue_clear', { onlyCompleted }),
   torboxAccount: () => call<TorBoxAccount>('torbox_account'),
+  pikpakStatus: () => call<PikPakStatus>('pikpak_status'),
+  pikpakInstall: () => call<void>('pikpak_install'),
+  pikpakLoginStart: () => call<DeviceLogin>('pikpak_login_start'),
+  pikpakLoginPoll: (deviceCode: string) => call<boolean>('pikpak_login_poll', { deviceCode }),
+  pikpakLogout: () => call<void>('pikpak_logout'),
+  pikpakAccount: () => call<PikPakAccount>('pikpak_account'),
+  pikpakTrash: () => call<PikPakTrashItem[]>('pikpak_trash'),
+  pikpakRestore: (ids: string[]) => call<void>('pikpak_restore', { ids }),
+  pikpakOpenPage: (url: string) => call<void>('pikpak_open_page', { url }),
   remoteList: (provider: Provider, kind: CloudKind = 'torrent') => call<{ account: string; torrents: RemoteTorrent[] }>('remote_list', { provider, kind }),
   remoteQueue: (items: (Pick<RemoteTorrent, 'id' | 'filename' | 'bytes' | 'progress'> & { provider: Provider; kind: CloudKind; account: string })[], directory: string) =>
     call<{ created: string[]; errors: Msg[] }>('remote_queue', { items, directory }),

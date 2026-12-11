@@ -6,12 +6,12 @@ import { activeDrafts, isDraftHandled, queuedLookup } from './browser';
 import type { AccountInfo, CloudState, Draft, Job, Marks, Msg, Provider, Settings, Snapshot, TorBoxAccount, UpdateInfo, User } from './types';
 import { canRetry, canResume, PROVIDERS } from './types';
 
-export type Page = 'library' | 'queue' | 'remote' | 'settings';
+export type Page = 'library' | 'queue' | 'remote' | 'quota' | 'settings';
 
 const defaults: Settings = {
   provider: 'realDebrid', language: 'en', appearance: 'system', browserView: 'list', browserSort: 'added-desc',
   outputDirectory: '', flattenFiles: true, concurrency: 3, independentCloudDownloads: true, rememberToken: true, libraryImportPaused: false, checkUpdates: true,
-  libraryProviders: [], rememberLibraryProviders: false, deleteCloudOnLibraryRemove: true
+  libraryProviders: [], rememberLibraryProviders: false, deleteCloudOnLibraryRemove: true, pikpakCliPath: ''
 };
 
 const cloudKey = (draft: { provider: Provider; sourceKey: string }) => `${draft.provider}|${draft.sourceKey.toLowerCase()}`;
@@ -65,6 +65,8 @@ class AppState {
   updating = $state(false);
   updateProgress = $state<import('./types').UpdateProgress | null>(null);
   updateError = $state<Msg | null>(null);
+  /** The PikPak CLI has a signed-in session (kept by pikpak.svelte.ts); it stands in for a PikPak token. */
+  pikpakSignedIn = $state(false);
   torboxAccount = $state.raw<TorBoxAccount | null>(null);
   torboxAccountLoading = $state(false);
   torboxAccountError = $state<Msg | null>(null);
@@ -318,7 +320,7 @@ class AppState {
     const result = await this.run(async () => ({ warning: await api.saveToken(token) }));
     if (!result) return;
     if (provider === 'torBox') this.clearTorboxAccount();
-    this.setAccount({ provider, hasToken: token.trim().length > 0, user: null });
+    this.setAccount({ provider, hasToken: token.trim().length > 0 || (provider === 'pikPak' && this.pikpakSignedIn), user: null });
     if (result.warning) this.toast(result.warning, 'error');
   }
 

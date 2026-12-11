@@ -64,6 +64,7 @@
       </VirtualList>
     </div>
     <p id="cloud-delete-impact" class="caption">{t('Tác vụ tải liên quan sẽ dừng và bị bỏ khỏi hàng đợi. File trên máy được giữ lại.')}</p>
+    {#if rows.some((row) => row.provider === 'pikPak')}<p class="caption">{t('File trên PikPak được chuyển vào thùng rác, khôi phục được trong Thùng rác PikPak trước khi hết hạn.')}</p>{/if}
   </div>
 
   <footer>

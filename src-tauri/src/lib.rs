@@ -4,10 +4,11 @@ mod theme;
 mod taskbar;
 mod thumbs;
 
-use app::{AddResult, App, DeleteOutcome, DraftKey, LibraryPatch, LibraryRemoval, QueueItem, RemoteList, RemoteQueueItem, RemoteQueueResult, SettingsPatch, Snapshot};
+use app::{AddResult, App, DeleteOutcome, DraftKey, LibraryPatch, LibraryRemoval, PikPakStatus, QueueItem, RemoteList, RemoteQueueItem, RemoteQueueResult, SettingsPatch, Snapshot};
 use rdbatch_core::error::Error;
 use rdbatch_core::stream::{StreamList, StreamSource};
-use rdbatch_core::models::{CloudKind, Msg, Provider, Settings, TorBoxAccount, User};
+use rdbatch_core::models::{CloudKind, Msg, PikPakAccount, PikPakTrashItem, Provider, Settings, TorBoxAccount, User};
+use rdbatch_core::provider::pikpak::DeviceLogin;
 use serde::Serialize;
 use std::sync::Arc;
 use tauri::{Manager, State};
@@ -119,6 +120,57 @@ async fn torbox_account(app: Shared<'_>) -> Cmd<TorBoxAccount> {
 }
 
 #[tauri::command]
+async fn pikpak_status(app: Shared<'_>) -> Cmd<PikPakStatus> {
+    Ok(app.pikpak_status().await)
+}
+
+/// Runs PikPak's official install script; it takes no arguments, so the page cannot choose what runs.
+#[tauri::command]
+async fn pikpak_install() -> Cmd<()> {
+    Ok(rdbatch_core::provider::pikpak::install_cli().await?)
+}
+
+#[tauri::command]
+async fn pikpak_login_start(app: Shared<'_>) -> Cmd<DeviceLogin> {
+    Ok(app.pikpak_login_start().await?)
+}
+
+#[tauri::command]
+async fn pikpak_login_poll(app: Shared<'_>, device_code: String) -> Cmd<bool> {
+    Ok(app.pikpak_login_poll(&device_code).await?)
+}
+
+#[tauri::command]
+async fn pikpak_logout(app: Shared<'_>) -> Cmd<()> {
+    Ok(app.pikpak_logout().await?)
+}
+
+#[tauri::command]
+async fn pikpak_account(app: Shared<'_>) -> Cmd<PikPakAccount> {
+    Ok(app.pikpak_account().await?)
+}
+
+#[tauri::command]
+async fn pikpak_trash(app: Shared<'_>) -> Cmd<Vec<PikPakTrashItem>> {
+    Ok(app.pikpak_trash().await?)
+}
+
+#[tauri::command]
+async fn pikpak_restore(app: Shared<'_>, ids: Vec<String>) -> Cmd<()> {
+    Ok(app.pikpak_restore(&ids).await?)
+}
+
+/// Only PikPak's own pages (the device activation page from `auth login`) can be opened this way.
+#[tauri::command]
+fn pikpak_open_page(handle: tauri::AppHandle, url: String) -> Cmd<()> {
+    let allowed = tauri::Url::parse(&url).is_ok_and(|u| u.scheme() == "https" && matches!(u.host_str(), Some("mypikpak.com" | "www.mypikpak.com")));
+    if !allowed {
+        return Err(ApiError(Msg::plain("Liên kết không hợp lệ.")));
+    }
+    handle.opener().open_url(url, None::<&str>).map_err(|e| ApiError(Msg::plain(&e.to_string())))
+}
+
+#[tauri::command]
 async fn remote_list(app: Shared<'_>, provider: Provider, kind: Option<CloudKind>) -> Cmd<RemoteList> {
     Ok(app.remote_list(provider, kind.unwrap_or_default()).await?)
 }
@@ -184,7 +236,7 @@ fn open_folder(handle: tauri::AppHandle, path: String) -> Cmd<()> {
     handle.opener().open_path(path, None::<&str>).map_err(|e| ApiError(Msg::plain(&e.to_string())))
 }
 
-/// Only the three provider token pages can be opened from the UI.
+/// Only the provider token pages can be opened from the UI.
 #[tauri::command]
 fn open_token_page(handle: tauri::AppHandle, provider: rdbatch_core::models::Provider) -> Cmd<()> {
     handle.opener().open_url(provider.token_page(), None::<&str>).map_err(|e| ApiError(Msg::plain(&e.to_string())))
@@ -252,6 +304,9 @@ pub fn run() {
             let state = App::new(app.handle().clone(), directory, downloads.to_string_lossy().to_string());
             tauri::async_runtime::spawn(state.clone().background());
             state.clone().start_inspection();
+            // Learn whether the PikPak CLI session is still signed in (it may have expired while the app was closed).
+            let pikpak = state.clone();
+            tauri::async_runtime::spawn(async move { pikpak.check_pikpak_session().await });
             // Before the first paint, so the title bar never flashes in the wrong color.
             state.paint_title_bar();
             app.manage(state);
@@ -293,6 +348,15 @@ pub fn run() {
             remote_queue,
             remote_delete,
             torbox_account,
+            pikpak_status,
+            pikpak_install,
+            pikpak_login_start,
+            pikpak_login_poll,
+            pikpak_logout,
+            pikpak_account,
+            pikpak_trash,
+            pikpak_restore,
+            pikpak_open_page,
             stream_files,
             stream_url,
             thumbnails,

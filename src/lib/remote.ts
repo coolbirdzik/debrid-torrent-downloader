@@ -292,3 +292,21 @@ export class RemoteBrowser {
     return count;
   }
 }
+
+const FAILED = new Set(['error', 'magnet_error', 'virus', 'dead']);
+const WORKING = new Set(['downloading', 'queued', 'magnet_conversion', 'compressing', 'uploading']);
+/** Existing translated labels; a status the app does not know is shown as sent. */
+const STATUS_LABELS: Record<string, string> = {
+  downloaded: 'Sẵn sàng', downloading: 'Dịch vụ đang tải', queued: 'Đang xếp hàng', magnet_conversion: 'Đang lấy metadata',
+  compressing: 'Đang đóng gói', uploading: 'Đang chuẩn bị link', waiting_files_selection: 'Chờ chọn file',
+  error: 'Lỗi trên dịch vụ', magnet_error: 'Lỗi trên dịch vụ', virus: 'Có virus', dead: 'Torrent chết'
+};
+
+/** A cloud item's status in the list: a translated word, plus a percent only while the service is still working on it. */
+export function remoteStatus(status: string, progress: number): { label: Msg; percent: string | null; tone: '' | 'success' | 'danger' | 'info' } {
+  const known = STATUS_LABELS[status];
+  const label: Msg = known ? { key: known, args: [] } : { key: status.replaceAll('_', ' '), args: [] };
+  const percent = WORKING.has(status) && Number.isFinite(progress) && progress > 0 && progress < 100 ? `${Math.floor(progress)}%` : null;
+  const tone = status === 'downloaded' ? 'success' : FAILED.has(status) ? 'danger' : WORKING.has(status) || status === 'waiting_files_selection' ? 'info' : '';
+  return { label, percent, tone };
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { emptyRemoteState, nextRemoteSort, queueableRemoteRows, RemoteBrowser, remoteFolders, remoteKey, remoteQueuedKeys, sortRemoteFolders, sortRemoteRows, type RemoteRow, type RemoteSortColumn } from './remote';
+import { emptyRemoteState, nextRemoteSort, queueableRemoteRows, RemoteBrowser, remoteFolders, remoteKey, remoteQueuedKeys, remoteStatus, sortRemoteFolders, sortRemoteRows, type RemoteRow, type RemoteSortColumn } from './remote';
 import type { AccountInfo, CloudKind, Job, RemoteTorrent } from './types';
 
 const torrent: RemoteTorrent = { id: 'same-id', filename: 'Movie', bytes: 100, progress: 100, status: 'downloaded', added: null, speed: null, seeders: null };
@@ -348,5 +348,15 @@ describe('service folders', () => {
     expect(state.selected).toEqual(new Set(rd.rows.map(remoteKey)));
     browser.pickRows(tb.rows, 'replace');
     expect(state.selected).toEqual(new Set(tb.rows.map(remoteKey)));
+  });
+});
+
+describe('remoteStatus', () => {
+  it('shows a translated word and a percent only while the service works', () => {
+    expect(remoteStatus('error', 100)).toEqual({ label: { key: 'Lỗi trên dịch vụ', args: [] }, percent: null, tone: 'danger' });
+    expect(remoteStatus('downloaded', 100)).toEqual({ label: { key: 'Sẵn sàng', args: [] }, percent: null, tone: 'success' });
+    expect(remoteStatus('downloading', 42.7)).toEqual({ label: { key: 'Dịch vụ đang tải', args: [] }, percent: '42%', tone: 'info' });
+    expect(remoteStatus('queued', 0).percent).toBeNull();
+    expect(remoteStatus('some_new_state', 10)).toEqual({ label: { key: 'some new state', args: [] }, percent: null, tone: '' });
   });
 });

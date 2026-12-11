@@ -7,8 +7,8 @@
 use chrono::Utc;
 use rdbatch_core::engine::{Allocator, DownloadSlots, Engine, Queue, Session};
 use rdbatch_core::error::{Error, Result};
-use rdbatch_core::models::{CloudKind, CloudState, Draft, Job, JobState, Msg, Persisted, Provider, RemoteRef, RemoteTorrent, Settings, TorBoxAccount, TorrentInfo, User};
-use rdbatch_core::provider::{self, Debrid, QueuedState, Timing};
+use rdbatch_core::models::{CloudKind, CloudState, Draft, Job, JobState, Msg, Persisted, PikPakAccount, PikPakTrashItem, Provider, RemoteRef, RemoteTorrent, Settings, TorBoxAccount, TorrentInfo, User};
+use rdbatch_core::provider::{self, pikpak, Debrid, QueuedState, Timing};
 use rdbatch_core::store::Store;
 use rdbatch_core::stream::{self, StreamList, StreamSource};
 use rdbatch_core::{parser, paths, search};
@@ -23,7 +23,7 @@ use tauri::{AppHandle, Emitter};
 use tokio_util::sync::CancellationToken;
 
 const SERVICE: &str = "dev.rdbatch.desktop";
-const ALL_PROVIDERS: [Provider; 3] = [Provider::RealDebrid, Provider::TorBox, Provider::AllDebrid];
+const ALL_PROVIDERS: [Provider; 4] = [Provider::RealDebrid, Provider::TorBox, Provider::AllDebrid, Provider::PikPak];
 
 #[derive(Default)]
 struct Data {
@@ -125,6 +125,18 @@ pub struct SettingsPatch {
     pub library_providers: Option<Vec<Provider>>,
     pub remember_library_providers: Option<bool>,
     pub delete_cloud_on_library_remove: Option<bool>,
+    pub pikpak_cli_path: Option<String>,
+}
+
+/// What Settings shows about the PikPak CLI and its session.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PikPakStatus {
+    pub cli_path: Option<String>,
+    pub version: Option<String>,
+    pub signed_in: bool,
+    pub has_token: bool,
+    pub error: Option<Msg>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -220,6 +232,10 @@ pub struct App {
     cloud_running: AtomicBool,
     timing: Timing,
     pub thumbs: Thumbs,
+    /// The PikPak CLI's session folder (`PIKPAK_DIR`), kept apart from a session the user made in a terminal.
+    pikpak_home: PathBuf,
+    /// The CLI has a signed-in session there (checked at startup, after sign-in and on a 401).
+    pikpak_signed_in: AtomicBool,
 }
 
 // Debug-build-only hooks that let an end-to-end run use a fake provider server. Release builds ignore them.
@@ -248,6 +264,8 @@ impl App {
     pub fn new(handle: AppHandle, directory: PathBuf, default_output: String) -> Arc<App> {
         let store = Store::new(&directory);
         let thumbs = Thumbs::new(&directory);
+        let pikpak_home = directory.join("pikpak");
+        let pikpak_signed_in = AtomicBool::new(pikpak_home.join(".credentials.json").is_file());
         let loaded = store.load();
         let mut data = loaded.data;
         if data.settings.output_directory.trim().is_empty() {
@@ -289,6 +307,8 @@ impl App {
             cloud_running: AtomicBool::new(false),
             timing: test_timing(),
             thumbs,
+            pikpak_home,
+            pikpak_signed_in,
         });
         let weak = Arc::downgrade(&app);
         *notifier.persist.lock().unwrap() = Some(Box::new(move || {
@@ -477,6 +497,7 @@ impl App {
     }
 
     pub fn update_settings(&self, patch: SettingsPatch) -> Settings {
+        let cli_changed = patch.pikpak_cli_path.is_some();
         let (settings, forget_tokens) = {
             let mut data = self.data.lock().unwrap();
             let s = &mut data.settings;
@@ -503,8 +524,13 @@ impl App {
             }
             if let Some(v) = patch.remember_library_providers { s.remember_library_providers = v }
             if let Some(v) = patch.delete_cloud_on_library_remove { s.delete_cloud_on_library_remove = v }
+            if let Some(v) = patch.pikpak_cli_path { s.pikpak_cli_path = v.trim().to_string() }
             (s.clone(), remembered && !s.remember_token)
         };
+        if cli_changed {
+            // Another CLI executable may behave differently: verify the account again before using it.
+            self.accounts.lock().unwrap().remove(&Provider::PikPak);
+        }
         if forget_tokens {
             for provider in ALL_PROVIDERS {
                 if let Some(e) = entry(provider) {
@@ -531,6 +557,15 @@ impl App {
         if let Some(token) = test_token() {
             return (provider == self.provider()).then_some(token);
         }
+        if let Some(token) = self.saved_token(provider) {
+            return Some(token);
+        }
+        // PikPak: without a Personal Access Token, the CLI's own signed-in session stands in for a token.
+        (provider == Provider::PikPak && self.pikpak_signed_in.load(Ordering::SeqCst)).then(|| pikpak::SESSION.to_string())
+    }
+
+    /// A token the user pasted (kept for this session, and in the keychain when remembered).
+    fn saved_token(&self, provider: Provider) -> Option<String> {
         if let Some(token) = self.tokens.lock().unwrap().get(&provider) {
             return Some(token.clone());
         }
@@ -578,10 +613,16 @@ impl App {
     }
 
     fn client(&self, provider: Provider, token: &str) -> Arc<dyn Debrid> {
+        if provider == Provider::PikPak {
+            return provider::pikpak_client(self.pikpak_exe(), Some(self.pikpak_home.clone()), token);
+        }
         provider::create(provider, self.api_http.clone(), token, test_api_base().as_deref(), self.timing)
     }
 
     fn missing_token(provider: Provider) -> Error {
+        if provider == Provider::PikPak {
+            return Error::operation("Đăng nhập PikPak (hoặc dán Personal Access Token) trong Cài đặt trước khi dùng dịch vụ này.", &[]);
+        }
         Error::operation("Dán API token của {0} trong Cài đặt trước khi dùng dịch vụ này.", &[&provider.label()])
     }
 
@@ -594,7 +635,15 @@ impl App {
     async fn connect_provider(&self, provider: Provider) -> Result<Account> {
         let token = self.token_for(provider).ok_or_else(|| Self::missing_token(provider))?;
         let api = self.client(provider, &token);
-        let user = api.user().await?;
+        let user = match api.user().await {
+            Ok(user) => user,
+            Err(error) => {
+                if provider == Provider::PikPak && token == pikpak::SESSION && matches!(error, Error::Api { status: 401, .. }) {
+                    self.set_pikpak_signed_in(false);
+                }
+                return Err(error);
+            }
+        };
         let account = Account { token, user: user.clone(), api };
         // Changing a token while its request is in flight must not restore the previous account in the UI/cache.
         if self.token_for(provider).as_deref() == Some(account.token.as_str()) {
@@ -1368,6 +1417,112 @@ impl App {
     pub async fn torbox_account(&self) -> Result<TorBoxAccount> {
         let (_, api) = self.verified(Provider::TorBox).await?;
         api.torbox_account().await
+    }
+
+    // ---- PikPak (through the PikPak CLI) ------------------------------------------------------------------------
+
+    fn pikpak_exe(&self) -> Option<PathBuf> {
+        let custom = self.data.lock().unwrap().settings.pikpak_cli_path.clone();
+        pikpak::PikPakCli::locate((!custom.is_empty()).then(|| std::path::Path::new(&custom)))
+    }
+
+    /// The CLI with the app's session folder; `token` is a Personal Access Token, `None` uses the session.
+    fn pikpak_cli(&self, token: Option<String>) -> pikpak::PikPakCli {
+        pikpak::PikPakCli::new(self.pikpak_exe(), Some(self.pikpak_home.clone()), token)
+    }
+
+    fn set_pikpak_signed_in(&self, signed_in: bool) {
+        let before = self.pikpak_signed_in.swap(signed_in, Ordering::SeqCst);
+        if before != signed_in {
+            if self.saved_token(Provider::PikPak).is_none() {
+                self.accounts.lock().unwrap().remove(&Provider::PikPak);
+            }
+            self.emit("account", self.account_dto(Provider::PikPak));
+        }
+    }
+
+    /// Where the CLI is, its version and whether its session is signed in. Never fails: problems come back as `error`.
+    pub async fn pikpak_status(&self) -> PikPakStatus {
+        let exe = self.pikpak_exe();
+        let has_token = self.saved_token(Provider::PikPak).is_some();
+        let mut status = PikPakStatus { cli_path: exe.as_ref().map(|p| p.display().to_string()), version: None, signed_in: false, has_token, error: None };
+        if exe.is_none() {
+            status.signed_in = self.pikpak_signed_in.load(Ordering::SeqCst);
+            return status;
+        }
+        let cli = self.pikpak_cli(None);
+        match pikpak::version(&cli).await {
+            Ok(version) => status.version = (!version.is_empty()).then_some(version),
+            Err(error) => status.error = Some(error.friendly()),
+        }
+        match pikpak::signed_in(&cli).await {
+            Ok(signed_in) => {
+                status.signed_in = signed_in;
+                self.set_pikpak_signed_in(signed_in);
+            }
+            Err(error) => {
+                status.signed_in = self.pikpak_signed_in.load(Ordering::SeqCst);
+                status.error.get_or_insert(error.friendly());
+            }
+        }
+        status
+    }
+
+    /// At startup: a session saved on an earlier run may have expired or been removed on PikPak's website, or exist
+    /// under a file name the quick check above does not know. Runs only once the app has used the CLI before.
+    pub async fn check_pikpak_session(&self) {
+        if !self.pikpak_home.is_dir() || self.pikpak_exe().is_none() {
+            return;
+        }
+        if let Ok(signed_in) = pikpak::signed_in(&self.pikpak_cli(None)).await {
+            self.set_pikpak_signed_in(signed_in);
+        }
+    }
+
+    pub async fn pikpak_login_start(&self) -> Result<pikpak::DeviceLogin> {
+        pikpak::start_login(&self.pikpak_cli(None)).await
+    }
+
+    /// `true` once the user confirmed on PikPak's page; the account is then verified and announced to the UI.
+    pub async fn pikpak_login_poll(&self, device_code: &str) -> Result<bool> {
+        let code = device_code.trim();
+        if code.is_empty() || code.starts_with('-') || code.len() > 512 || code.chars().any(char::is_whitespace) {
+            return Err(Error::invalid("PikPak: invalid device code."));
+        }
+        if !pikpak::poll_login(&self.pikpak_cli(None), code).await? {
+            return Ok(false);
+        }
+        self.accounts.lock().unwrap().remove(&Provider::PikPak);
+        self.pikpak_signed_in.store(true, Ordering::SeqCst);
+        if let Err(error) = self.connect_provider(Provider::PikPak).await {
+            self.emit("account", self.account_dto(Provider::PikPak));
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    /// Sign the app's CLI session out. A saved Personal Access Token is kept (remove it from the token field).
+    pub async fn pikpak_logout(&self) -> Result<()> {
+        let result = pikpak::logout(&self.pikpak_cli(None)).await;
+        self.accounts.lock().unwrap().remove(&Provider::PikPak);
+        self.pikpak_signed_in.store(false, Ordering::SeqCst);
+        self.emit("account", self.account_dto(Provider::PikPak));
+        result
+    }
+
+    pub async fn pikpak_account(&self) -> Result<PikPakAccount> {
+        let (_, api) = self.verified(Provider::PikPak).await?;
+        api.pikpak_account().await
+    }
+
+    pub async fn pikpak_trash(&self) -> Result<Vec<PikPakTrashItem>> {
+        let (_, api) = self.verified(Provider::PikPak).await?;
+        api.pikpak_trash().await
+    }
+
+    pub async fn pikpak_restore(&self, ids: &[String]) -> Result<()> {
+        let (_, api) = self.verified(Provider::PikPak).await?;
+        api.pikpak_restore(ids).await
     }
 
     pub async fn remote_list(&self, provider: Provider, kind: CloudKind) -> Result<RemoteList> {

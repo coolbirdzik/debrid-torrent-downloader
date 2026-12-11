@@ -12,6 +12,8 @@
   import Select from './Select.svelte';
   import TorBoxAccount from './TorBoxAccount.svelte';
   import RealDebridAccount from './RealDebridAccount.svelte';
+  import PikPakAccount from './PikPakAccount.svelte';
+  import PikPakConnect from './PikPakConnect.svelte';
 
   let token = $state('');
   let folder = $state(app.settings.outputDirectory);
@@ -27,6 +29,8 @@
     await app.saveToken(token);
     token = '';
   }
+
+  const isPikPak = $derived(app.settings.provider === 'pikPak');
 
   async function connect() {
     if (token.trim()) await commitToken();
@@ -47,14 +51,16 @@
 
   <div class="scroll">
     <div class="stack">
+      <div class="col">
       <div class="card block">
         <h2 class="section">{t('Tài khoản')}</h2>
         <div class="field">
           <b>{t('Dịch vụ tải')}</b>
           <Select width="260px" label={t('Dịch vụ tải')} value={app.settings.provider} options={PROVIDERS.map((p) => ({ value: p.id, label: p.label }))} onchange={(v: Provider) => app.switchProvider(v)} />
         </div>
+        {#if isPikPak}<PikPakConnect />{/if}
         <div class="field">
-          <label for="token"><b>API token</b></label>
+          <label for="token"><b>{isPikPak ? 'Personal Access Token' : 'API token'}</b></label>
           <div class="pair">
             <input id="token" type="password" bind:value={token} placeholder={app.hasToken ? '••••••••••••' : ''} autocomplete="off" spellcheck="false" onchange={commitToken} title={t('Dán private API token của bạn')} />
             <button class="btn outline" disabled={app.connecting || (!app.hasToken && !token.trim())} onclick={connect}><span class="ic green"><Check size={16} weight="bold" /></span>{t('Kiểm tra')}</button>
@@ -62,7 +68,7 @@
         </div>
         <div class="between">
           <label class="check"><input type="checkbox" checked={app.settings.rememberToken} onchange={(e) => app.setSettings({ rememberToken: e.currentTarget.checked })} />{t('Nhớ token trên máy này')}</label>
-          <button class="btn link" onclick={() => api.openTokenPage(app.settings.provider)}>{t('Lấy API token')}</button>
+          <button class="btn link" onclick={() => api.openTokenPage(app.settings.provider)}>{isPikPak ? t('Mở Connected Apps trên PikPak') : t('Lấy API token')}</button>
         </div>
         <p class="caption">{status}</p>
         <div class="accounts" aria-label={t('Tài khoản')}>
@@ -78,8 +84,12 @@
         {#if app.settings.rememberLibraryProviders && savedChoice}<p class="caption">{t('Đang dùng: {0}', savedChoice)}</p>{/if}
       </div>
 
-      <RealDebridAccount />
-      <TorBoxAccount />
+      <RealDebridAccount compact />
+      <TorBoxAccount compact />
+      <PikPakAccount compact />
+      </div>
+
+      <div class="col">
 
       <div class="card block">
         <h2 class="section">{t('Thư viện')}</h2>
@@ -175,6 +185,7 @@
         {/if}
         <label class="check"><input type="checkbox" checked={app.settings.checkUpdates} onchange={(e) => app.setSettings({ checkUpdates: e.currentTarget.checked })} />{t('Tự kiểm tra khi mở ứng dụng')}</label>
       </div>
+      </div>
       <p class="caption data" title={app.dataFile}>{app.dataFile}</p>
     </div>
   </div>
@@ -184,7 +195,12 @@
   .page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .head { margin-bottom: 16px; }
   .scroll { flex: 1; overflow-y: auto; min-height: 0; }
-  .stack { width: 680px; max-width: 100%; display: flex; flex-direction: column; gap: 16px; padding-bottom: 24px; }
+  /* Two columns that fill the page: accounts on the left, everything else on the right; one column when narrow
+     (a media query, not a container query: containment would trap the dropdowns' fixed-position lists). */
+  .stack { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 16px; padding-bottom: 24px; }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .data { grid-column: 1 / -1; }
+  @media (max-width: 1140px) { .stack { grid-template-columns: minmax(0, 1fr); } }
   .block { padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; }
   .field { display: flex; flex-direction: column; gap: 6px; }
   .pair { display: flex; gap: 8px; }

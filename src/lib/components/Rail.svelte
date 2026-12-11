@@ -3,6 +3,7 @@
   import DownloadSimple from 'phosphor-svelte/lib/DownloadSimple';
   import CloudArrowDown from 'phosphor-svelte/lib/CloudArrowDown';
   import ArrowCircleUp from 'phosphor-svelte/lib/ArrowCircleUp';
+  import Gauge from 'phosphor-svelte/lib/Gauge';
   import Gear from 'phosphor-svelte/lib/Gear';
   import User from 'phosphor-svelte/lib/User';
   import FilePlus from 'phosphor-svelte/lib/FilePlus';
@@ -13,7 +14,8 @@
   const items: { page: Page; color: string; label: () => string }[] = [
     { page: 'library', color: 'blue', label: () => t('Thư viện') },
     { page: 'queue', color: 'green', label: () => t('Hàng đợi tải') },
-    { page: 'remote', color: 'purple', label: () => t('Quản lý cloud') }
+    { page: 'remote', color: 'purple', label: () => t('Quản lý cloud') },
+    { page: 'quota', color: 'teal', label: () => t('Tài khoản & hạn mức') }
   ];
 
   const accountLine = $derived(app.user ? `${app.user.username} · ${app.user.kind}` : app.hasToken ? t('Chưa kiểm tra token mới') : t('Chưa kết nối'));
@@ -31,7 +33,7 @@
     {#each items as item (item.page)}
       <button class="nav" class:on={app.page === item.page} aria-current={app.page === item.page ? 'page' : undefined} onclick={() => (app.page = item.page)}>
         <span class="ic {item.color}">
-          {#if item.page === 'library'}<Books size={18} weight="duotone" />{:else if item.page === 'queue'}<DownloadSimple size={18} weight="duotone" />{:else}<CloudArrowDown size={18} weight="duotone" />{/if}
+          {#if item.page === 'library'}<Books size={18} weight="duotone" />{:else if item.page === 'queue'}<DownloadSimple size={18} weight="duotone" />{:else if item.page === 'quota'}<Gauge size={18} weight="duotone" />{:else}<CloudArrowDown size={18} weight="duotone" />{/if}
         </span>
         <span class="label">{item.label()}</span>
         {#if item.page === 'library' && app.libraryBadges.newImports > 0}

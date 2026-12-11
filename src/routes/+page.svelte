@@ -10,6 +10,7 @@
   import Overlays from '$lib/components/Overlays.svelte';
   import QueuePage from '$lib/components/QueuePage.svelte';
   import Rail from '$lib/components/Rail.svelte';
+  import QuotaPage from '$lib/components/QuotaPage.svelte';
   import RemotePage from '$lib/components/RemotePage.svelte';
   import SettingsPage from '$lib/components/SettingsPage.svelte';
 
@@ -56,6 +57,7 @@
         {#if app.page === 'library'}<LibraryPage />
         {:else if app.page === 'queue'}<QueuePage />
         {:else if app.page === 'remote'}<RemotePage />
+        {:else if app.page === 'quota'}<QuotaPage />
         {:else}<SettingsPage />{/if}
       </div>
     </main>

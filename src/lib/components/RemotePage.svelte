@@ -1,7 +1,6 @@
 <script lang="ts">
   import ArrowClockwise from 'phosphor-svelte/lib/ArrowClockwise';
   import CloudArrowDown from 'phosphor-svelte/lib/CloudArrowDown';
-  import CheckSquare from 'phosphor-svelte/lib/CheckSquare';
   import CaretUp from 'phosphor-svelte/lib/CaretUp';
   import CaretDown from 'phosphor-svelte/lib/CaretDown';
   import DownloadSimple from 'phosphor-svelte/lib/DownloadSimple';
@@ -13,10 +12,13 @@
   import { askDestination } from '../destination.svelte';
   import { languageTag } from '../languages';
   import { t, tm } from '../i18n.svelte';
-  import { emptyRemoteState, nextRemoteSort, parseRemoteScope, queueableRemoteRows, RemoteBrowser, remoteFolders, remoteKey, remoteQueuedKeys, sortRemoteFolders, sortRemoteRows, type RemoteFolder, type RemoteRow, type RemoteSort, type RemoteSortColumn } from '../remote';
+  import { emptyRemoteState, nextRemoteSort, parseRemoteScope, remoteStatus, queueableRemoteRows, RemoteBrowser, remoteFolders, remoteKey, remoteQueuedKeys, sortRemoteFolders, sortRemoteRows, type RemoteFolder, type RemoteRow, type RemoteSort, type RemoteSortColumn } from '../remote';
   import { CLOUD_KINDS, cloudKindLabel, providerLabel, type CloudFilter, type Provider, type RemoteTorrent } from '../types';
-  import TorBoxAccount from './TorBoxAccount.svelte';
-  import RealDebridAccount from './RealDebridAccount.svelte';
+  import PikPakTrash from './PikPakTrash.svelte';
+  import CloudErrors from './CloudErrors.svelte';
+  import { pikpak } from '../pikpak.svelte';
+  import Recycle from 'phosphor-svelte/lib/Recycle';
+  import DotsThree from 'phosphor-svelte/lib/DotsThree';
   import Select from './Select.svelte';
   import VirtualList from './VirtualList.svelte';
   import { selectionMouseDown } from '../selection';
@@ -65,6 +67,7 @@
   }
   /** The parent of a service is "All services" in the remembered view: its folder list, or the flat list. */
   function goUp() {
+    if (trash) { trash = false; return; }
     const from = filter;
     if (from === 'all' || !changeFilter('all')) return;
     cursor = Math.max(0, folders.findIndex((folder) => folder.provider === from));
@@ -73,6 +76,7 @@
   /** House and the first crumb go to the service folders without changing the remembered view. */
   function goHome() {
     if (changeFilter('all')) flat = false;
+    trash = false;
   }
   function folderClick(folder: RemoteFolder, index: number, event: MouseEvent) {
     cursor = index;
@@ -84,13 +88,43 @@
   let queueing = $state(false);
   let disposed = false;
   const visibleErrors = $derived(Object.entries(view.errors).filter(([scope]) => filter === 'all' || parseRemoteScope(scope).provider === filter));
+  // One line per service and message: the same failure for several data types is listed once.
+  const errorItems = $derived.by(() => {
+    const groups = new Map<string, { title: string; kinds: string[]; message: string }>();
+    for (const [scope, error] of visibleErrors) {
+      if (!error) continue;
+      const { provider, kind } = parseRemoteScope(scope);
+      const message = tm(error);
+      const key = `${provider}|${message}`;
+      const group = groups.get(key) ?? { title: providerLabel(provider), kinds: [], message };
+      group.kinds.push(cloudKindLabel(kind));
+      groups.set(key, group);
+    }
+    return [...groups.values()].map(({ title, kinds, message }) => ({ title, detail: kinds.join(', '), message }));
+  });
   const reviewTargets = $derived([...new Set(view.reviewing?.map((row) => `${providerLabel(row.provider)} · ${row.account} · ${cloudKindLabel(row.kind ?? 'torrent')}`) ?? [])].join(', '));
   const totalBytes = $derived(torrents.reduce((sum, row) => sum + row.bytes, 0));
-  const showRealDebrid = $derived((filter === 'all' || filter === 'realDebrid') && app.accounts.some((account) => account.provider === 'realDebrid' && account.hasToken));
-  const showTorBox = $derived((filter === 'all' || filter === 'torBox') && app.accounts.some((account) => account.provider === 'torBox' && account.hasToken));
+  const allChecked = $derived(torrents.length > 0 && selectedRows.length === torrents.length);
+
+  // The PikPak recycle bin opens inside the PikPak folder: All services › PikPak › Recycle bin.
+  const pikpakConnected = $derived(app.accounts.some((account) => account.provider === 'pikPak' && account.hasToken));
+  let trash = $state(false);
+  function openTrash() {
+    if (!pikpakConnected || !changeFilter('pikPak')) return;
+    trash = true;
+    void pikpak.loadTrash();
+  }
+  $effect(() => {
+    if (pikpakConnected) return;
+    untrack(() => { trash = false; pikpak.clearTrash(); });
+  });
 
   // Right-click acts on the selection; a row outside it becomes the only selected row first.
-  let menu: { x: number; y: number; folder?: Provider } | null = $state(null);
+  let menu: { x: number; y: number; folder?: Provider; more?: boolean } | null = $state(null);
+  function openMore(event: MouseEvent) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = { x: box.left, y: box.bottom + 4, more: true };
+  }
   function openMenu(row: RemoteRow, event: MouseEvent) {
     event.preventDefault();
     if (view.loading || view.reviewing || view.deleting) return;
@@ -107,13 +141,23 @@
   const downloadedCount = $derived(torrents.filter((row) => row.status === 'downloaded').length);
 
   function menuItems(): MenuItem[] {
+    if (menu?.more) {
+      return [
+        { label: t('Chọn các mục đã tải xong ({0})', downloadedCount), icon: ListChecks, tone: 'green', disabled: busy || downloadedCount === 0, action: () => remote.selectDownloaded(torrents) },
+        ...(pikpakConnected ? [{ label: t('Thùng rác PikPak'), icon: Recycle, tone: 'green', disabled: busy, action: openTrash } as const] : []),
+        'separator',
+        { label: t('Xóa tất cả cloud…'), icon: Trash, tone: 'red', danger: true, disabled: view.loading || view.deleting || torrents.length === 0 || visibleErrors.length > 0, action: () => remote.reviewAll(torrents) }
+      ];
+    }
     const list = selectedRows;
     const folder = menu?.folder;
     // From a service folder, "select finished" stays inside that service.
     const scope = folder ? torrents.filter((row) => row.provider === folder) : torrents;
     const scopeDone = scope.filter((row) => row.status === 'downloaded');
     return [
-      ...(folder ? [{ label: t('Mở'), icon: FolderOpen, tone: 'amber', action: () => open(folder) } as const, 'separator' as const] : []),
+      ...(folder ? [{ label: t('Mở'), icon: FolderOpen, tone: 'amber', action: () => open(folder) } as const] : []),
+      ...(folder === 'pikPak' ? [{ label: t('Mở thùng rác'), icon: Recycle, tone: 'green', action: openTrash } as const] : []),
+      ...(folder ? ['separator' as const] : []),
       { label: t('Thêm vào hàng đợi'), icon: DownloadSimple, tone: 'blue', disabled: queueing || queueable.length === 0, action: queueSelected },
       'separator',
       { label: t('Sao chép tên'), icon: Copy, tone: 'teal', action: () => copyText(list.map((row) => row.filename).join('\n'), { key: 'Đã sao chép {0} tên.', args: [String(list.length)] }) },
@@ -125,7 +169,7 @@
     ];
   }
 
-  function load() { return remote.load(app.usableProviders, kind); }
+  function load() { return trash ? pikpak.loadTrash() : remote.load(app.usableProviders, kind); }
 
   function sortBy(column: RemoteSortColumn) {
     if (view.reviewing || view.deleting) return;
@@ -183,12 +227,11 @@
   });
   onDestroy(() => { disposed = true; remote.invalidate(); });
 
-  const tone = (status: string) => (status === 'downloaded' ? 'success' : ['error', 'magnet_error', 'virus', 'dead'].includes(status) ? 'danger' : ['downloading', 'queued', 'magnet_conversion', 'compressing', 'uploading', 'waiting_files_selection'].includes(status) ? 'info' : '');
-  const statusText = (torrent: RemoteTorrent) => `${torrent.status.replaceAll('_', ' ')}${torrent.status === 'downloaded' ? '' : ` ${torrent.progress.toFixed(0)}%`}`;
 
   function changeFilter(value: Provider | 'all') {
     if (view.deleting || view.reviewing) return false;
     filter = value;
+    trash = false;
     remote.clearSelection();
     return true;
   }
@@ -240,44 +283,46 @@
   <header class="head">
     <div>
       <h1 class="title">{t('Quản lý cloud')}</h1>
-      <p class="caption">{t('{0} mục cloud · {1} đã chọn · {2}', torrents.length, view.selected.size, formatBytes(totalBytes))}</p>
+      <p class="caption">{trash ? t('Thùng rác PikPak') : t('{0} mục cloud · {1} đã chọn · {2}', torrents.length, view.selected.size, formatBytes(totalBytes))}</p>
     </div>
     <div class="actions">
-      <Select label={t('Nhà cung cấp')} width="180px" value={filter} options={[{ value: 'all' as const, label: t('Tất cả dịch vụ') }, ...app.accounts.filter((a) => a.hasToken || a.provider === filter).map((a) => ({ value: a.provider, label: providerLabel(a.provider) }))]} onchange={changeFilter} />
-      <Select label={t('Loại dữ liệu cloud')} width="170px" value={kind} options={[{ value: 'all' as const, label: t('Tất cả loại') }, ...CLOUD_KINDS.map((value) => ({ value, label: cloudKindLabel(value) }))]} onchange={(value: CloudFilter) => { if (view.reviewing || view.deleting) return; remote.clearSelection(); kind = value; }} />
-      <button class="btn" disabled={view.loading || view.reviewing !== null || view.deleting} onclick={load}><span class="ic blue"><ArrowClockwise size={16} weight="bold" /></span>{t('Tải lại')}</button>
+      <Select label={t('Nhà cung cấp')} width="170px" value={filter} options={[{ value: 'all' as const, label: t('Tất cả dịch vụ') }, ...app.accounts.filter((a) => a.hasToken || a.provider === filter).map((a) => ({ value: a.provider, label: providerLabel(a.provider) }))]} onchange={changeFilter} />
+      <Select label={t('Loại dữ liệu cloud')} width="160px" value={kind} options={[{ value: 'all' as const, label: t('Tất cả loại') }, ...CLOUD_KINDS.map((value) => ({ value, label: cloudKindLabel(value) }))]} onchange={(value: CloudFilter) => { if (view.reviewing || view.deleting) return; remote.clearSelection(); trash = false; kind = value; }} />
+      <button class="btn icon" disabled={trash ? pikpak.trashLoading || pikpak.restoring : view.loading || view.reviewing !== null || view.deleting} onclick={load} title={t('Tải lại')} aria-label={t('Tải lại')}><span class="ic blue"><ArrowClockwise size={16} weight="bold" /></span></button>
     </div>
   </header>
 
-  {#if showRealDebrid || showTorBox}
-    <div class="account-summary" class:multiple={showRealDebrid && showTorBox}>
-      {#if showRealDebrid}<RealDebridAccount compact={showRealDebrid && showTorBox} />{/if}
-      {#if showTorBox}<TorBoxAccount compact={showRealDebrid && showTorBox} />{/if}
-    </div>
-  {/if}
-
   <div class="card table">
-    <p class="note caption">{t('Quản lý dữ liệu trên dịch vụ. Xóa một mục cloud sẽ xóa các file trong mục đó trên dịch vụ; giữ file trên máy.')}</p>
-    {#if view.loading}<div class="indeterminate" role="progressbar" aria-label={t('Đang tải danh sách…')}></div>{/if}
-    {#each visibleErrors as [scope, error]}
-      <p class="load-error" role="alert"><b>{providerLabel(parseRemoteScope(scope).provider)} · {cloudKindLabel(parseRemoteScope(scope).kind)}</b> · {tm(error)}</p>
-    {/each}
+    {#if !trash && view.loading}<div class="indeterminate" role="progressbar" aria-label={t('Đang tải danh sách…')}></div>{/if}
     <div class="toolbar">
       <div class="nav">
-        <button class="btn icon" onclick={goUp} disabled={filter === 'all' || view.reviewing !== null || view.deleting} title={t('Lên một cấp (Backspace)')} aria-label={t('Lên một cấp')}><ArrowUp size={16} /></button>
-        <button class="btn icon" onclick={goHome} disabled={atRoot || view.reviewing !== null || view.deleting} title={t('Tất cả dịch vụ')} aria-label={t('Tất cả dịch vụ')}><House size={16} /></button>
+        <button class="btn icon" onclick={goUp} disabled={(filter === 'all' && !trash) || view.reviewing !== null || view.deleting} title={t('Lên một cấp (Backspace)')} aria-label={t('Lên một cấp')}><ArrowUp size={16} /></button>
+        <button class="btn icon" onclick={goHome} disabled={(atRoot && !trash) || view.reviewing !== null || view.deleting} title={t('Tất cả dịch vụ')} aria-label={t('Tất cả dịch vụ')}><House size={16} /></button>
       </div>
       <nav class="crumbs" aria-label="Path">
-        <button class="crumb" class:last={atRoot} disabled={view.reviewing !== null || view.deleting} onclick={goHome}>{t('Tất cả dịch vụ')}</button>
-        {#if filter !== 'all'}<span class="sep">›</span><b class="crumb last">{providerLabel(filter)}</b>
+        <button class="crumb" class:last={atRoot && !trash} disabled={view.reviewing !== null || view.deleting} onclick={goHome}>{t('Tất cả dịch vụ')}</button>
+        {#if trash}<span class="sep">›</span><button class="crumb" onclick={goUp}>PikPak</button><span class="sep">›</span><b class="crumb last">{t('Thùng rác')}</b>
+        {:else if filter !== 'all'}<span class="sep">›</span><b class="crumb last">{providerLabel(filter)}</b>
         {:else if flat}<span class="sep">›</span><b class="crumb last">{t('Tất cả mục')}</b>{/if}
       </nav>
-      <div class="seg" role="group" aria-label={t('Kiểu xem cloud')}>
-        <button class="btn icon" class:on={!flat} aria-pressed={!flat} disabled={view.reviewing !== null || view.deleting} onclick={() => setFlat(false)} title={t('Nhóm theo dịch vụ')} aria-label={t('Nhóm theo dịch vụ')}><span class="ic amber"><FolderSimple size={17} weight={flat ? 'regular' : 'fill'} /></span></button>
-        <button class="btn icon" class:on={flat} aria-pressed={flat} disabled={view.reviewing !== null || view.deleting} onclick={() => { if (changeFilter('all')) setFlat(true); }} title={t('Xem phẳng mọi mục')} aria-label={t('Tất cả mục')}><span class="ic blue"><ListBullets size={17} weight={flat ? 'bold' : 'regular'} /></span></button>
-      </div>
+      {#if pikpakConnected}
+        <button class="btn icon" class:on={trash} aria-pressed={trash} disabled={view.reviewing !== null || view.deleting} onclick={() => (trash ? goUp() : openTrash())} title={t('Thùng rác PikPak')} aria-label={t('Thùng rác PikPak')}><span class="ic green"><Recycle size={17} weight={trash ? 'fill' : 'duotone'} /></span></button>
+      {/if}
+      {#if !trash}
+        <div class="seg" role="group" aria-label={t('Kiểu xem cloud')}>
+          <button class="btn icon" class:on={!flat} aria-pressed={!flat} disabled={view.reviewing !== null || view.deleting} onclick={() => setFlat(false)} title={t('Nhóm theo dịch vụ')} aria-label={t('Nhóm theo dịch vụ')}><span class="ic amber"><FolderSimple size={17} weight={flat ? 'regular' : 'fill'} /></span></button>
+          <button class="btn icon" class:on={flat} aria-pressed={flat} disabled={view.reviewing !== null || view.deleting} onclick={() => { if (changeFilter('all')) setFlat(true); }} title={t('Xem phẳng mọi mục')} aria-label={t('Tất cả mục')}><span class="ic blue"><ListBullets size={17} weight={flat ? 'bold' : 'regular'} /></span></button>
+        </div>
+      {/if}
     </div>
-    <div class="cols head-row"><span></span>{@render headerCell('name', t('Tên / ID'))}{@render headerCell('size', t('Dung lượng'))}{@render headerCell('status', t('Trạng thái'))}{@render headerCell('added', t('Ngày thêm'))}</div>
+    {#if trash}
+      <PikPakTrash onleave={goUp} />
+    {:else}
+    <CloudErrors items={errorItems} busy={busy} onretry={load} />
+    <div class="cols head-row">
+      <input type="checkbox" checked={allChecked} indeterminate={selectedRows.length > 0 && !allChecked} disabled={view.loading || torrents.length === 0 || view.reviewing !== null || view.deleting} onchange={() => remote.toggleAll(torrents)} aria-label={t('Chọn / bỏ chọn tất cả')} title={t('Chọn / bỏ chọn tất cả')} />
+      {@render headerCell('name', t('Tên / ID'))}{@render headerCell('size', t('Dung lượng'))}{@render headerCell('status', t('Trạng thái'))}{@render headerCell('added', t('Ngày thêm'))}
+    </div>
     <div class="body">
       {#if atRoot && folders.length > 0}
         {#key `root|${kind}`}
@@ -303,12 +348,13 @@
       {:else if torrents.length === 0}
         <div class="empty">
           <span class="chip ic purple" style="width:48px;height:48px;border-radius:14px"><CloudArrowDown size={22} weight="duotone" /></span>
-          <p class="caption">{view.loading ? t('Đang tải danh sách…') : !app.usableProviders.length ? t('Dán API token để xem torrent trên dịch vụ đã chọn.') : visibleErrors.length ? t('Không tải được danh sách. Bấm Tải lại để thử lại.') : t('Không có mục cloud nào trong bộ lọc này.')}</p>
+          <p class="caption">{view.loading ? t('Đang tải danh sách…') : !app.usableProviders.length ? t('Dán API token để xem torrent trên dịch vụ đã chọn.') : visibleErrors.length ? t('Không có dữ liệu để hiển thị.') : t('Không có mục cloud nào trong bộ lọc này.')}</p>
         </div>
       {:else}
         {#key `${filter}|${kind}|${flat}`}
         <VirtualList bind:this={listRef} items={torrents} rowHeight={60} key={remoteKey} onkeydown={keydown} label={t('Danh sách dữ liệu cloud')}>
           {#snippet row(torrent: RemoteRow)}
+            {@const state = remoteStatus(torrent.status, torrent.progress)}
             <div class="cols item row-glass" class:on={view.selected.has(remoteKey(torrent))} role="option" aria-selected={view.selected.has(remoteKey(torrent))} tabindex="-1" onmousedown={selectionMouseDown} onclick={(e) => remote.pick(torrent, torrents, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })} oncontextmenu={(e) => openMenu(torrent, e)} onkeydown={() => {}}>
               <input type="checkbox" checked={view.selected.has(remoteKey(torrent))} disabled={view.loading || view.reviewing !== null || view.deleting} onclick={(e) => { e.stopPropagation(); remote.toggle(torrent, e.shiftKey, torrents); }} aria-label={`${providerLabel(torrent.provider)} · ${torrent.account} · ${torrent.filename}`} />
               <div class="names">
@@ -316,7 +362,7 @@
                 <span class="line"><span class="account ell" title={`${providerLabel(torrent.provider)} · ${torrent.account} · ${cloudKindLabel(torrent.kind ?? 'torrent')}`}>{providerLabel(torrent.provider)} · {torrent.account} · {cloudKindLabel(torrent.kind ?? 'torrent')}</span><span class="mono id">{torrent.id}</span>{#if queuedKeys.has(remoteKey(torrent))}<span class="pill info">{t('Trong hàng đợi')}</span>{/if}{#if view.failures[remoteKey(torrent)]}<span class="pill danger" title={tm(view.failures[remoteKey(torrent)])}>{tm(view.failures[remoteKey(torrent)])}</span>{/if}</span>
               </div>
               <span>{formatBytes(torrent.bytes)}</span>
-              <span><span class="pill {tone(torrent.status)}" title={torrent.status}>{statusText(torrent)}</span></span>
+              <span><span class="pill {state.tone}" title={torrent.status}>{tm(state.label)}{#if state.percent}<span class="pct">{state.percent}</span>{/if}</span></span>
               <span class="caption">{torrent.added ? new Date(torrent.added).toLocaleString(languageTag(app.settings.language), { dateStyle: 'short', timeStyle: 'short' }) : '—'}</span>
             </div>
           {/snippet}
@@ -325,16 +371,13 @@
       {/if}
     </div>
     <footer class="foot">
-      <div class="actions">
-      <button class="btn" disabled={view.loading || torrents.length === 0 || view.reviewing !== null || view.deleting} onclick={() => remote.toggleAll(torrents)}><span class="ic teal"><CheckSquare size={16} weight="duotone" /></span>{t('Chọn / bỏ chọn tất cả')}</button>
-      <button class="btn" disabled={view.loading || downloadedCount === 0 || view.reviewing !== null || view.deleting} onclick={() => remote.selectDownloaded(torrents)} title={t('Chọn các mục dịch vụ đã tải xong')}><span class="ic green"><ListChecks size={16} weight="duotone" /></span>{t('Chọn các mục đã tải xong ({0})', downloadedCount)}</button>
-      </div>
+      <button class="btn icon" disabled={view.reviewing !== null || view.deleting} onclick={openMore} title={t('Thêm thao tác')} aria-label={t('Thêm thao tác')} aria-haspopup="menu"><DotsThree size={20} weight="bold" /></button>
       <div class="actions">
         <button class="btn primary" disabled={busy || queueing || queueable.length === 0} onclick={queueSelected}><DownloadSimple size={16} weight="bold" />{t('Thêm vào hàng đợi')}</button>
         <button class="btn danger" disabled={view.loading || view.deleting || view.selected.size === 0} onclick={() => remote.review()}><span class="ic red"><Trash size={16} weight="duotone" /></span>{t('Xóa mục đã chọn…')}</button>
-        <button class="btn danger" disabled={view.loading || view.deleting || torrents.length === 0 || visibleErrors.length > 0} onclick={() => remote.reviewAll(torrents)}><span class="ic red"><Trash size={16} weight="duotone" /></span>{t('Xóa tất cả cloud…')}</button>
       </div>
     </footer>
+    {/if}
   </div>
 </section>
 
@@ -348,13 +391,11 @@
 
 <style>
   .page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
   .actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-  .account-summary { display: grid; gap: 12px; margin-bottom: 12px; flex: none; }
-  .account-summary.multiple { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .table { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-  .note { padding: 12px 16px; }
-  .toolbar { display: flex; align-items: center; gap: 8px; padding: 0 16px 8px; }
+  .toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 16px 6px; }
+  .toolbar > .btn.on, .toolbar > .btn.on:hover:not(:disabled) { background: var(--chosen-bg); }
   .nav { display: flex; }
   .crumbs { flex: 1; min-width: 0; display: flex; align-items: center; overflow: hidden; white-space: nowrap; }
   .crumb { padding: 4px 9px; border-radius: 999px; color: var(--muted); font-size: 12px; font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
@@ -367,7 +408,6 @@
   .seg .btn.on .ic { color: var(--chosen-icon); }
   .folder { display: flex; align-items: center; gap: 10px; min-width: 0; }
   :global(.viewport:focus-within) .item.cursor { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
-  .load-error { margin: 0 16px 8px; color: var(--danger); line-height: 1.5; }
   .cols { display: grid; grid-template-columns: 52px minmax(180px, 1fr) 100px 190px 136px; align-items: center; padding-right: 16px; }
   .head-row { height: 36px; margin: 0 8px; color: var(--muted); font-size: 11px; font-weight: 600; }
   .hcell { display: flex; align-items: center; gap: 5px; min-width: 0; height: 30px; padding: 0 6px; margin-left: -6px; border-radius: 8px; font: inherit; color: inherit; text-align: left; }
@@ -375,15 +415,17 @@
   .hcell.active { color: var(--accent); }
   .body { flex: 1; min-height: 0; position: relative; }
   .item { height: 56px; }
-  .item input { justify-self: center; }
+  .cols > input { justify-self: center; }
   .names { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .line { display: flex; gap: 8px; align-items: center; min-width: 0; }
   .account { color: var(--muted); font-size: 11px; }
-  .line .pill { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .line .pill { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .line .pill.danger { max-width: 45%; flex-shrink: 1; }
+  .pct { margin-left: 6px; font-variant-numeric: tabular-nums; opacity: 0.8; }
   .id { font-size: 11px; color: var(--muted); white-space: nowrap; flex: none; }
   .empty { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; text-align: center; padding: 24px; }
   .foot { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; gap: 8px; flex-wrap: wrap; }
-  .indeterminate { position: absolute; left: 0; right: 0; top: 40px; height: 3px; background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: slide 1.2s linear infinite; }
+  .indeterminate { position: absolute; left: 0; right: 0; top: 0; z-index: 1; height: 3px; background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: slide 1.2s linear infinite; }
   @keyframes slide { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 </style>

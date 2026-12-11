@@ -54,6 +54,9 @@ impl Error {
     /// The message stored in a failed job, in the language-neutral form the UI translates.
     pub fn friendly(&self) -> Msg {
         match self {
+            Error::Api { provider: Provider::PikPak, status: 401, .. } => {
+                Msg::plain("Phiên PikPak không hợp lệ hoặc đã hết hạn. Đăng nhập lại PikPak (hoặc tạo token mới) trong Cài đặt.")
+            }
             Error::Api { status: 401, .. } => Msg::plain("Token không hợp lệ hoặc hết hạn. Cập nhật token rồi thử lại."),
             Error::Api { provider: Provider::RealDebrid, status: 404, .. } => {
                 Msg::plain("Torrent không còn trên dịch vụ. Bấm Thử lại để thêm lại.")
