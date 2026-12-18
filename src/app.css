@@ -212,6 +212,7 @@ button:disabled { cursor: default; }
 .btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .btn:active:not(:disabled) { transform: scale(0.97); }
 .btn:disabled { opacity: 0.45; }
+.btn[aria-busy="true"]:disabled { opacity: 1; }
 .btn.outline { background: var(--subtle); color: var(--ink); }
 .btn.outline:hover:not(:disabled) { background: var(--selected); }
 .btn.primary { background: var(--accent); color: var(--on-accent); min-height: 40px; padding: 8px 20px; justify-content: center; }
@@ -276,3 +277,8 @@ input[type='checkbox']:checked::after { content: ''; width: 9px; height: 5px; bo
 ::-webkit-scrollbar-track { background: transparent; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Busy indicator for icons that replace themselves while an action runs. */
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

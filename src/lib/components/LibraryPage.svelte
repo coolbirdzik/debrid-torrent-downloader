@@ -331,10 +331,10 @@
         <button class="btn" disabled={app.inspect.running} onclick={() => library.retryImport()}><span class="ic blue"><ArrowsClockwise size={16} weight="duotone" /></span>{t('Thử lại tất cả ({0})', library.importSummary.pending)}</button>
       {/if}
       {#if library.canRemoveFolder}
-        <button class="btn danger" onclick={() => library.removeFolder()}><span class="ic red"><Trash size={16} weight="duotone" /></span>{t('Bỏ thư mục')}</button>
+        <button class="btn danger" disabled={library.clearing} aria-busy={library.removing === 'folder'} onclick={() => library.removeFolder()}><span class="ic red">{#if library.removing === 'folder'}<ArrowsClockwise size={16} weight="bold" class="spin" />{:else}<Trash size={16} weight="duotone" />{/if}</span>{library.removing === 'folder' ? t('Đang xóa…') : t('Bỏ thư mục')}</button>
       {/if}
       <button class="btn" onclick={() => library.showAll()}><span class="ic purple"><FileText size={16} weight="duotone" /></span>{t('Tất cả file')}</button>
-      <button class="btn danger" disabled={library.clearing || (app.library.length === 0 && !library.input)} onclick={() => library.newBatch()}><span class="ic red"><Trash size={16} weight="duotone" /></span>{t('Xóa toàn bộ thư viện…')}</button>
+      <button class="btn danger" disabled={library.clearing || (app.library.length === 0 && !library.input)} aria-busy={library.removing === 'all'} onclick={() => library.newBatch()}><span class="ic red">{#if library.removing === 'all'}<ArrowsClockwise size={16} weight="bold" class="spin" />{:else}<Trash size={16} weight="duotone" />{/if}</span>{library.removing === 'all' ? t('Đang xóa…') : t('Xóa toàn bộ thư viện…')}</button>
     </div>
   </header>
 
@@ -496,13 +496,13 @@
           <button class="btn" disabled={library.retrying} onclick={() => library.retryImport(library.selectedImportErrors)} title={t('Thử lại import các torrent bị lỗi đã chọn')}><span class="ic blue"><ArrowsClockwise size={16} weight="bold" /></span>{t('Thử lại import ({0})', library.selectedImportErrors.length)}</button>
         {/if}
         {#if library.selectedEntries.length > 0}
-          <button class="btn danger" disabled={library.clearing} onclick={() => library.removeSelected()} title={t('Bỏ khỏi thư viện')}><span class="ic red"><Trash size={16} weight="duotone" /></span>{t('Bỏ khỏi thư viện')}</button>
+          <button class="btn danger" disabled={library.clearing} aria-busy={library.removing === 'selected'} onclick={() => library.removeSelected()} title={t('Bỏ khỏi thư viện')}><span class="ic red">{#if library.removing === 'selected'}<ArrowsClockwise size={16} weight="bold" class="spin" />{:else}<Trash size={16} weight="duotone" />{/if}</span>{library.removing === 'selected' ? t('Đang xóa…') : t('Bỏ khỏi thư viện')}</button>
         {/if}
         {#if library.undoStack.length > 0}
           <button class="btn icon" onclick={() => library.undo()} title={t('Hoàn tác (Ctrl+Z)')} aria-label={t('Hoàn tác')}><span class="ic purple"><ArrowCounterClockwise size={16} weight="bold" /></span></button>
         {/if}
         <button class="btn danger" disabled={library.clearing || library.downloaded.files === 0} onclick={() => library.removeDownloaded()} title={t('Bỏ khỏi thư viện mọi file đã tải xong, kể cả ngoài thư mục đang xem. Giữ file trên máy.')}>
-          <span class="ic red"><Trash size={16} weight="duotone" /></span>{t('Bỏ các file đã tải xong ({0})', library.downloaded.files)}
+          <span class="ic red">{#if library.removing === 'downloaded'}<ArrowsClockwise size={16} weight="bold" class="spin" />{:else}<Trash size={16} weight="duotone" />{/if}</span>{library.removing === 'downloaded' ? t('Đang xóa…') : t('Bỏ các file đã tải xong ({0})', library.downloaded.files)}
         </button>
         <button class="btn outline" disabled={library.queueing || library.remaining === 0} onclick={() => library.queueRemaining()} title={t('Thêm mọi file còn lại trong toàn bộ thư viện vào queue, kể cả ngoài bộ lọc hiện tại; bỏ qua file đã có trong queue.')}>
           <span class="ic blue"><DownloadSimple size={16} weight="duotone" /></span>{t('Thêm tất cả còn lại ({0})', library.remaining)}

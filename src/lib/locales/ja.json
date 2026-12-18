@@ -616,5 +616,6 @@
   "Mở thùng rác": "ごみ箱を開く",
   "Thêm thao tác": "その他の操作",
   "Đã gửi yêu cầu khôi phục {0} mục từ thùng rác PikPak.": "PikPak のごみ箱から {0} 件の復元をリクエストしました。",
-  "Không có dữ liệu để hiển thị.": "表示する項目がありません。"
+  "Không có dữ liệu để hiển thị.": "表示する項目がありません。",
+  "Đang xóa…": "削除しています…"
 }

@@ -36,6 +36,8 @@ class LibraryState {
   undoStack = $state.raw<LibraryPatch[][]>([]);
   input = $state('');
   clearing = $state(false);
+  /** Which removal's backend call is running (not while a confirmation is open), so only that button spins. */
+  removing = $state<'selected' | 'downloaded' | 'folder' | 'all' | null>(null);
   queueing = $state(false);
   refreshing = $state(false);
   /** Which service's torrents are shown. */
@@ -298,13 +300,13 @@ class LibraryState {
 
   async removeSelected() {
     this.flush();
-    await this.removeEntries(this.selectedEntries);
+    await this.removeEntries(this.selectedEntries, 'selected');
   }
 
   async removeDownloaded() {
     this.flush();
     const { entries } = this.downloaded;
-    await this.removeEntries(entries, true);
+    await this.removeEntries(entries, 'downloaded');
   }
 
   async removeFolder() {
@@ -313,11 +315,12 @@ class LibraryState {
     if (!target) return;
     const entry = { kind: 'folder', draft: target, folderPath: this.location.path } as Entry;
     const location = this.location;
-    if (await this.removeEntries([entry]) && this.location === location)
+    if (await this.removeEntries([entry], 'folder') && this.location === location)
       this.navigate(location.path ? { draft, path: location.path.split('/').slice(0, -1).join('/'), flat: false } : HOME);
   }
 
-  private async removeEntries(entries: Entry[], downloaded = false) {
+  private async removeEntries(entries: Entry[], kind: 'selected' | 'downloaded' | 'folder') {
+    const downloaded = kind === 'downloaded';
     if (!entries.length || this.clearing || this.queueing) return false;
     this.clearing = true;
     try {
@@ -340,7 +343,8 @@ class LibraryState {
         });
         if (!confirmed) return false;
       }
-      const result = await app.run(() => api.libraryRemove(apply, deleteCloud));
+      this.removing = kind;
+      const result = await app.run(() => api.libraryRemove(apply, deleteCloud)).finally(() => (this.removing = null));
       if (!result) return false;
       if (result.deletedCloud) this.undoStack = [];
       if (result.undo.length) this.undoStack = [...this.undoStack, result.undo];
@@ -459,14 +463,16 @@ class LibraryState {
       });
       if (!confirmed) return;
       if (deleteCloud) {
-        const result = await app.run(() => api.libraryRemove(patches, true, true));
+        this.removing = 'all';
+        const result = await app.run(() => api.libraryRemove(patches, true, true)).finally(() => (this.removing = null));
         if (!result) return;
         app.forgetLibraryDrafts(result.purged);
         if (result.deletedCloud || result.purged.length) this.undoStack = [];
         result.errors.forEach(error => app.toast(error, 'error'));
         if (result.errors.length) return;
       } else {
-        const cleared = await app.run(async () => { await api.libraryReset(); return true; });
+        this.removing = 'all';
+        const cleared = await app.run(async () => { await api.libraryReset(); return true; }).finally(() => (this.removing = null));
         if (!cleared) return;
         app.clearLibraryView();
       }

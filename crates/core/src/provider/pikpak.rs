@@ -40,6 +40,15 @@ pub struct CliOutput {
     pub stderr: String,
 }
 
+/// A command's JSON, for callers that need data: `Null` means the CLI printed no JSON.
+async fn data(cli: &dyn PikPakRunner, args: Vec<String>, verbose: bool) -> Result<CliOutput> {
+    let output = cli.run(args, verbose).await?;
+    if output.json.is_null() {
+        return Err(Error::invalid("PikPak CLI: invalid JSON output."));
+    }
+    Ok(output)
+}
+
 /// Runs `pikpak <args> -F json`. A trait so tests can answer with canned output.
 #[async_trait]
 pub trait PikPakRunner: Send + Sync {
@@ -206,7 +215,9 @@ impl PikPakRunner for PikPakCli {
             // Verbose stderr is an HTTP log: only its final JSON error is ever read, never shown.
             return Err(cli_failure(&stderr, &stdout, output.status.code(), !verbose));
         }
-        let json = first_json(&stdout).ok_or_else(|| Error::invalid("PikPak CLI: invalid JSON output."))?;
+        // `task rm` prints a plain-text confirmation ("Successfully deleted 1 tasks") instead of JSON, so no JSON is `Null`:
+        // callers that need data go through `data`, which rejects it.
+        let json = first_json(&stdout).unwrap_or(Value::Null);
         Ok(CliOutput { json, stderr })
     }
 }
@@ -296,7 +307,7 @@ pub struct DeviceLogin {
 /// Start the device flow: the user opens the page, checks the code and confirms the requested permissions.
 pub async fn start_login(cli: &dyn PikPakRunner) -> Result<DeviceLogin> {
     let args = ["auth", "login", "-m", "device", "--force", "-l", SESSION_LABEL, "--scope", SCOPES];
-    let json = cli.run(args.iter().map(|s| s.to_string()).collect(), false).await?.json;
+    let json = data(cli, args.iter().map(|s| s.to_string()).collect(), false).await?.json;
     let device_code = str_of(&json, "device_code");
     let user_code = str_of(&json, "user_code");
     let mut uri = str_of(&json, "verification_uri");
@@ -318,7 +329,7 @@ pub async fn start_login(cli: &dyn PikPakRunner) -> Result<DeviceLogin> {
 /// Check the device flow once. `Ok(true)` once signed in, `Ok(false)` while the user has not confirmed yet.
 pub async fn poll_login(cli: &dyn PikPakRunner, device_code: &str) -> Result<bool> {
     let args = vec!["auth".into(), "login".into(), "--continue".into(), device_code.to_string()];
-    match cli.run(args, false).await {
+    match data(cli, args, false).await {
         Ok(output) => {
             let status = str_of(&output.json, "status").to_ascii_lowercase();
             Ok(status == "success" || output.json.get("logged_in").and_then(Value::as_bool) == Some(true))
@@ -337,12 +348,12 @@ pub async fn logout(cli: &dyn PikPakRunner) -> Result<()> {
 }
 
 pub async fn version(cli: &dyn PikPakRunner) -> Result<String> {
-    Ok(str_of(&cli.run(vec!["version".into()], false).await?.json, "version"))
+    Ok(str_of(&data(cli, vec!["version".into()], false).await?.json, "version"))
 }
 
 /// Whether the CLI has a usable session (`auth status`), without failing when it has none.
 pub async fn signed_in(cli: &dyn PikPakRunner) -> Result<bool> {
-    let json = cli.run(vec!["auth".into(), "status".into()], false).await?.json;
+    let json = data(cli, vec!["auth".into(), "status".into()], false).await?.json;
     Ok(json.get("logged_in").and_then(Value::as_bool).unwrap_or(false))
 }
 
@@ -543,8 +554,14 @@ impl PikPak {
         PikPak { cli }
     }
 
+    /// Runs a command that returns data: its output must be JSON.
     async fn json(&self, args: &[&str]) -> Result<Value> {
-        Ok(self.cli.run(args.iter().map(|s| s.to_string()).collect(), false).await?.json)
+        Ok(data(self.cli.as_ref(), args.iter().map(|s| s.to_string()).collect(), false).await?.json)
+    }
+
+    /// Runs a command that only acts: success is the exit code, whatever it prints.
+    async fn act(&self, args: &[&str]) -> Result<()> {
+        self.cli.run(args.iter().map(|s| s.to_string()).collect(), false).await.map(|_| ())
     }
 
     /// Every file under a task's result (a single file or a folder tree), with paths relative to it.
@@ -814,12 +831,12 @@ impl Debrid for PikPak {
 
     /// Removes the Cloud Download task and moves its files to the recycle bin (PikPak keeps them there for a while).
     async fn delete(&self, id: &str) -> Result<()> {
-        self.json(&["task", "rm", id_arg(id)?, "--delete-files"]).await.map(|_| ())
+        self.act(&["task", "rm", id_arg(id)?, "--delete-files"]).await
     }
 
     async fn pikpak_account(&self) -> Result<PikPakAccount> {
         // Verbose mode prints the HTTP log to stderr; it is parsed here for the quota headers and then dropped.
-        let output = self.cli.run(vec!["auth".into(), "status".into()], true).await?;
+        let output = data(self.cli.as_ref(), vec!["auth".into(), "status".into()], true).await?;
         let json = output.json;
         if json.get("logged_in").and_then(Value::as_bool) != Some(true) {
             return Err(signed_out());
@@ -890,7 +907,7 @@ impl Debrid for PikPak {
         for batch in ids.chunks(RESTORE_BATCH) {
             let mut args = vec!["trash", "restore"];
             args.extend(batch);
-            self.json(&args).await?;
+            self.act(&args).await?;
         }
         Ok(())
     }

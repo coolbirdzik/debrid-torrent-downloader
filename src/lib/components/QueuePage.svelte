@@ -57,19 +57,48 @@
   const start = () => app.run(() => api.queueStart());
   const ids = (list: Job[], test: (job: Job) => boolean) => list.filter(test).map((job) => job.id);
 
+  // Which removal is running, so its button shows a spinner and the others wait.
+  let working: 'remove' | 'completed' | 'all' | null = $state(null);
+  let removing = $state.raw<ReadonlySet<string>>(new Set());
+
   async function remove(list: string[]) {
-    await app.run(() => api.queueRemove(list));
+    if (working || !list.length) return;
+    working = 'remove';
+    removing = new Set(list);
+    try {
+      await app.run(() => api.queueRemove(list));
+    } finally {
+      working = null;
+      removing = new Set();
+    }
     selection = reconcileSelection(selection, jobKeys);
   }
 
+  async function clearCompleted() {
+    if (working) return;
+    working = 'completed';
+    try {
+      await app.run(() => api.queueClear(true));
+    } finally {
+      working = null;
+    }
+  }
+
   async function clearAll() {
+    if (working) return;
     const sure = await confirmAction({
       title: { key: 'Xóa toàn bộ hàng đợi?', args: [] },
       body: { key: 'Dừng mọi tác vụ rồi xóa toàn bộ hàng đợi. Giữ file đã tải, file tạm và torrent trên dịch vụ.', args: [] },
       confirm: { key: 'Xóa toàn bộ', args: [] },
       danger: true
     });
-    if (sure) await app.run(() => api.queueClear(false));
+    if (!sure) return;
+    working = 'all';
+    try {
+      await app.run(() => api.queueClear(false));
+    } finally {
+      working = null;
+    }
     selection = emptySelection();
   }
 
@@ -90,7 +119,7 @@
       { label: t('Mở thư mục'), icon: FolderOpen, tone: 'amber', action: openFolder },
       { label: t('Sao chép tên'), icon: Copy, tone: 'teal', action: () => copyText(list.map((job) => job.name).join('\n'), { key: 'Đã sao chép {0} tên.', args: [String(list.length)] }) },
       'separator',
-      { label: t('Xóa khỏi danh sách'), icon: Trash, tone: 'red', danger: true, disabled: !list.some(canRemove), action: () => remove(ids(list, canRemove)) }
+      { label: t('Xóa khỏi danh sách'), icon: Trash, tone: 'red', danger: true, disabled: working !== null || !list.some(canRemove), action: () => remove(ids(list, canRemove)) }
     ];
   }
 
@@ -140,7 +169,7 @@
                 {#if canRetry(job)}<button class="btn icon" title={t('Thử lại torrent bị lỗi ngay, tiếp tục phần đã tải nếu có')} aria-label={t('Retry')} onclick={(e) => { e.stopPropagation(); app.run(() => api.queueStart([job.id])); }}><span class="ic blue"><ArrowClockwise size={16} weight="bold" /></span></button>{/if}
                 {#if canResume(job)}<button class="btn icon" title={t('Bắt đầu hoặc tiếp tục torrent này')} aria-label={t('Resume')} onclick={(e) => { e.stopPropagation(); app.run(() => api.queueStart([job.id])); }}><span class="ic green"><Play size={16} weight="fill" /></span></button>{/if}
                 {#if canStop(job)}<button class="btn icon" title={t('Dừng tác vụ này trong app; giữ file tạm để Resume. Torrent trên dịch vụ tiếp tục xử lý.')} aria-label={t('Stop')} onclick={(e) => { e.stopPropagation(); app.run(() => api.queueStop([job.id])); }}><span class="ic red"><Stop size={16} weight="fill" /></span></button>{/if}
-                <button class="btn icon" disabled={!canRemove(job)} title={t('Dừng tác vụ và xóa dòng khỏi danh sách. Giữ file trên máy và torrent trên dịch vụ.')} aria-label={t('Xóa')} onclick={(e) => { e.stopPropagation(); remove([job.id]); }}><span class="ic red"><Trash size={16} weight="duotone" /></span></button>
+                <button class="btn icon" disabled={!canRemove(job) || working !== null} aria-busy={removing.has(job.id)} title={t('Dừng tác vụ và xóa dòng khỏi danh sách. Giữ file trên máy và torrent trên dịch vụ.')} aria-label={t('Xóa')} onclick={(e) => { e.stopPropagation(); remove([job.id]); }}><span class="ic red">{#if removing.has(job.id)}<ArrowClockwise size={16} weight="bold" class="spin" />{:else}<Trash size={16} weight="duotone" />{/if}</span></button>
               </div>
             </div>
           {/snippet}
@@ -154,13 +183,13 @@
           {#if chosen.some(canRetry)}<button class="btn icon" aria-label={t('Retry')} title={t('Retry')} onclick={() => app.run(() => api.queueStart(ids(chosen, canRetry)))}><span class="ic blue"><ArrowClockwise size={16} weight="bold" /></span></button>{/if}
           {#if chosen.some(canResume)}<button class="btn icon" aria-label={t('Resume')} title={t('Resume')} onclick={() => app.run(() => api.queueStart(ids(chosen, canResume)))}><span class="ic green"><Play size={16} weight="fill" /></span></button>{/if}
           {#if chosen.some(canStop)}<button class="btn icon" aria-label={t('Stop')} title={t('Stop')} onclick={() => app.run(() => api.queueStop(ids(chosen, canStop)))}><span class="ic red"><Stop size={16} weight="fill" /></span></button>{/if}
-          {#if chosen.some(canRemove)}<button class="btn icon" aria-label={t('Xóa khỏi danh sách')} title={t('Dừng rồi bỏ dòng khỏi app, giữ file đã tải và torrent trên dịch vụ')} onclick={() => remove(ids(chosen, canRemove))}><span class="ic red"><Trash size={16} weight="duotone" /></span></button>{/if}
+          {#if chosen.some(canRemove)}<button class="btn icon" disabled={working !== null} aria-busy={working === 'remove'} aria-label={t('Xóa khỏi danh sách')} title={t('Dừng rồi bỏ dòng khỏi app, giữ file đã tải và torrent trên dịch vụ')} onclick={() => remove(ids(chosen, canRemove))}><span class="ic red">{#if working === 'remove'}<ArrowClockwise size={16} weight="bold" class="spin" />{:else}<Trash size={16} weight="duotone" />{/if}</span></button>{/if}
         {/if}
       </div>
       <div class="actions">
         <button class="btn" onclick={openFolder}><span class="ic amber"><FolderOpen size={16} weight="duotone" /></span>{t('Mở thư mục')}</button>
-        {#if app.completedCount > 0}<button class="btn" onclick={() => app.run(() => api.queueClear(true))}><span class="ic green"><CheckCircle size={16} weight="duotone" /></span>{t('Xóa đã tải xong ({0})', app.completedCount)}</button>{/if}
-        {#if jobs.length > 0}<button class="btn danger" onclick={clearAll}><span class="ic red"><Trash size={16} weight="duotone" /></span>{t('Xóa toàn bộ')}</button>{/if}
+        {#if app.completedCount > 0}<button class="btn" disabled={working !== null} aria-busy={working === 'completed'} onclick={clearCompleted}><span class="ic green">{#if working === 'completed'}<ArrowClockwise size={16} weight="bold" class="spin" />{:else}<CheckCircle size={16} weight="duotone" />{/if}</span>{working === 'completed' ? t('Đang xóa…') : t('Xóa đã tải xong ({0})', app.completedCount)}</button>{/if}
+        {#if jobs.length > 0}<button class="btn danger" disabled={working !== null} aria-busy={working === 'all'} onclick={clearAll}><span class="ic red">{#if working === 'all'}<ArrowClockwise size={16} weight="bold" class="spin" />{:else}<Trash size={16} weight="duotone" />{/if}</span>{working === 'all' ? t('Đang xóa…') : t('Xóa toàn bộ')}</button>{/if}
       </div>
     </footer>
   </div>

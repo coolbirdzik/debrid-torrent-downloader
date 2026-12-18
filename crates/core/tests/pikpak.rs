@@ -118,12 +118,16 @@ async fn the_task_list_follows_pages_and_deletion_also_trashes_the_files() {
     let (cli, api) = api(FakeCli::default()
         .answer("task ls -l 100", json!({"tasks": [{"id": "T1", "name": "One", "status": "Complete", "progress": 100, "size": "1 GB", "updated": "2026-12-01 10:30"}], "next_page_token": "n"}))
         .answer("task ls -l 100 --token n", json!({"tasks": [{"id": "T2", "name": "Two", "status": "Running", "progress": 10, "size": "-"}]}))
-        .answer("task rm T1 --delete-files", json!({"deleted": ["T1"]})));
+        .answer("task rm T1 --delete-files", Value::Null)); // the real CLI prints plain text here, so no JSON
     let list = api.list().await.unwrap();
     assert_eq!(list.iter().map(|t| (t.id.as_str(), t.status.as_str(), t.bytes)).collect::<Vec<_>>(), [("T1", "downloaded", 1 << 30), ("T2", "downloading", 0)]);
     assert!(list[0].added.is_some());
     api.delete("T1").await.unwrap();
     assert_eq!(cli.calls().last().unwrap(), "task rm T1 --delete-files");
+
+    // A command that must return data is not satisfied by "no JSON".
+    let empty = PikPak::new(Arc::new(FakeCli::default().answer("task ls -l 100", Value::Null)));
+    assert!(empty.list().await.is_err());
 }
 
 #[tokio::test]
@@ -206,7 +210,7 @@ async fn the_recycle_bin_follows_pages_and_restores_in_batches() {
     let ids: Vec<String> = (0..150).map(|n| format!("T{n}")).collect();
     let first = ids[..100].join(" ");
     let second = ids[100..].join(" ");
-    let (cli, bin) = api(FakeCli::default().answer(&format!("trash restore {first}"), json!({})).answer(&format!("trash restore {second}"), json!({})));
+    let (cli, bin) = api(FakeCli::default().answer(&format!("trash restore {first}"), Value::Null).answer(&format!("trash restore {second}"), Value::Null));
     bin.pikpak_restore(&ids).await.unwrap();
     assert_eq!(cli.calls().len(), 2);
 
