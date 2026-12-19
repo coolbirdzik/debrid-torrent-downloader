@@ -36,6 +36,7 @@ beforeEach(async () => {
   });
   library.resetNavigation();
   library.source = 'all';
+  library.setStatus('all');
   library.refreshing = false;
   library.clearing = false;
   app.page = 'library';
@@ -229,6 +230,57 @@ describe('Import retry', () => {
     app.apply(snapshot([draft({ inspectionError: { key: 'Boom', args: [] } })]));
     library.toggleAll();
     expect(library.selectedImportErrors).toEqual([]);
+  });
+});
+
+describe('Library status filters', () => {
+  it('combines provider and name filters with live import errors, including torrents without files', () => {
+    const rd = draft({ name: 'Example-013', inspectionError: { key: 'Empty response', args: [] } });
+    const tb = draft({ name: rd.name, provider: 'torBox' });
+    app.apply(snapshot([rd, tb]));
+
+    library.toggleAll();
+    library.setStatus('import-error');
+    expect(library.selectedEntries).toEqual([]);
+    library.setSearch('example 013');
+    expect(library.entries.map(({ draft }) => draft.provider)).toEqual(['realDebrid']);
+
+    library.setSource('torBox');
+    expect(library.entries).toEqual([]);
+    library.setStatus('pending');
+    expect(library.entries.map(({ draft }) => draft.provider)).toEqual(['torBox']);
+
+    emitCloud([{ ...tb, cloud: { status: 'magnet_error', progress: 0, speed: null, seeders: null } }]);
+    expect(library.entries).toEqual([]);
+    library.setStatus('import-error');
+    expect(library.entries.map(({ draft }) => draft.provider)).toEqual(['torBox']);
+    emitDraft(ready({ name: tb.name, provider: tb.provider }));
+    expect(library.entries).toEqual([]);
+  });
+
+  it('filters torrent rows and files by download and queue status', () => {
+    const files = [1, 2, 3, 4].map(id => ({ id, path: `/Show/file-${id}.mkv`, bytes: 100, selected: 1 }));
+    const source = ready({ files, downloadedFileIds: [1], partialFileIds: [2] });
+    const queued = ready({ name: 'Queued', sourceKey: 'btih:QUEUED' });
+    const job: Job = {
+      id: 'q1', provider: source.provider, source: '', sourceKey: source.sourceKey, name: source.name,
+      torrentId: null, remoteAccount: null, selectedFileIds: [3], outputDirectory: null, targetDirectory: null,
+      flattenFiles: null, files: [], state: 'queued', detail: { key: '', args: [] }, remoteProgress: 0,
+      localProgress: 0, totalBytes: 0, isActive: false, isStopping: false, isRemoving: false
+    };
+    app.apply({ ...snapshot([source, queued, draft({ sourceKey: 'btih:WAITING' })]), jobs: [job, { ...job, id: 'q2', sourceKey: queued.sourceKey, selectedFileIds: [1] }] });
+
+    library.setStatus('queued');
+    expect(library.entries.map(entry => entry.name)).toEqual(['Queued']);
+    library.setStatus('partial');
+    expect(library.entries.map(entry => entry.name)).toEqual(['Show']);
+
+    library.showAll();
+    library.setSearch('file');
+    for (const [status, id] of [['done', 1], ['partial', 2], ['queued', 3], ['new', 4]] as const) {
+      library.setStatus(status);
+      expect(library.entries.map(entry => entry.file?.id)).toEqual([id]);
+    }
   });
 });
 

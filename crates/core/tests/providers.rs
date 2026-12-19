@@ -130,6 +130,20 @@ async fn realdebrid_sends_the_token_only_in_the_header_and_reports_401() {
 }
 
 #[tokio::test]
+async fn realdebrid_reports_empty_add_responses_and_rejects_missing_torrent_ids() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).and(path("/torrents/addMagnet"))
+        .respond_with(ResponseTemplate::new(204)).expect(1).mount(&server).await;
+    Mock::given(method("PUT")).and(path("/torrents/addTorrent"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({}))).expect(1).mount(&server).await;
+    let api = client(Provider::RealDebrid, &server, "test");
+    let error = api.add_magnet("magnet:?xt=urn:btih:example").await.unwrap_err();
+    assert!(matches!(error, Error::EmptyRealDebridResponse(204)));
+    assert_eq!(error.friendly().key, "Real-Debrid trả về dữ liệu trống.");
+    assert_eq!(api.add_torrent(vec![1]).await.unwrap_err().friendly().key, "Real-Debrid không trả về ID torrent.");
+}
+
+#[tokio::test]
 async fn realdebrid_optional_account_fields_remain_unknown_when_missing() {
     let server = MockServer::start().await;
     Mock::given(method("GET")).and(path("/user"))

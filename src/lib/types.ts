@@ -80,6 +80,11 @@ export interface Draft {
   inspectionAttempts: number;
   nextInspectionAt: string | null;
   inspectionError: Msg | null;
+  inspectionFailure?: {
+    step: 'verifyAccount' | 'addTorrent' | 'checkQueue' | 'readFiles';
+    status: number | null;
+    code: string | null;
+  };
   cloud: CloudState | null;
 }
 

@@ -241,9 +241,11 @@ function prefixOf(folder: string): string {
   return trimmed ? trimmed.toLowerCase() + '/' : '';
 }
 
+const searchTerms = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
+
 export function filterFiles(files: TorrentFile[], query: string, videosOnly: boolean, folder = ''): TorrentFile[] {
   const prefix = prefixOf(folder);
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = searchTerms(query);
   return files.filter((file) => {
     const path = lowerPath(file);
     return path.replace(/^\/+/, '').startsWith(prefix) && (!videosOnly || isVideo(file.path)) && terms.every((term) => path.includes(term));
@@ -340,7 +342,7 @@ export function buildEntries(library: Draft[], source: SourceFilter, jobs: Job[]
   const folderEntry = (draft: Draft, path: string, name: string, stats: Aggregate | undefined, pending: boolean): Entry => ({
     key: `folder:${draftId(draft)}:${path.toLowerCase()}`, kind: 'folder', draft, file: null, folderPath: path, name, location: draft.name, size: stats?.bytes ?? 0,
     fileCount: stats?.total ?? 0, addedAt: draft.addedAt ? Date.parse(draft.addedAt) : 0, total: stats?.total ?? 0, downloaded: stats?.downloaded ?? 0, partial: stats?.partial ?? 0,
-    queued: false, queuedFiles: stats?.queued ?? 0, pending, videoKind: 'folder'
+    queued: (stats?.queued ?? 0) > 0, queuedFiles: stats?.queued ?? 0, pending, videoKind: 'folder'
   });
 
   if (!open && !recursive) {
@@ -351,7 +353,13 @@ export function buildEntries(library: Draft[], source: SourceFilter, jobs: Job[]
     }
   } else {
     const scope = open ? [open] : drafts;
+    const pendingTerms = !open && !location.flat && !query.videosOnly ? searchTerms(query.search) : [];
     for (const draft of scope) {
+      if (draft.files.length === 0 && pendingTerms.length > 0) {
+        const name = draft.name.toLowerCase();
+        if (pendingTerms.every((term) => name.includes(term))) entries.push(folderEntry(draft, '', draft.name, undefined, true));
+        continue;
+      }
       const files = visibleFiles(draft);
       const downloaded = setOf(draft.downloadedFileIds);
       const partial = setOf(draft.partialFileIds);

@@ -7,6 +7,8 @@ pub enum Error {
     /// The provider answered with an error (or an error envelope).
     #[error("{message}")]
     Api { provider: Provider, status: u16, code: String, message: String, error_code: Option<i64> },
+    #[error("Real-Debrid returned an empty response (HTTP {0})")]
+    EmptyRealDebridResponse(u16),
     /// The server could not be reached or the transfer broke (retryable).
     #[error("{0}")]
     Network(String),
@@ -54,6 +56,7 @@ impl Error {
     /// The message stored in a failed job, in the language-neutral form the UI translates.
     pub fn friendly(&self) -> Msg {
         match self {
+            Error::EmptyRealDebridResponse(_) => Msg::plain("Real-Debrid trả về dữ liệu trống."),
             Error::Api { provider: Provider::PikPak, status: 401, .. } => {
                 Msg::plain("Phiên PikPak không hợp lệ hoặc đã hết hạn. Đăng nhập lại PikPak (hoặc tạo token mới) trong Cài đặt.")
             }

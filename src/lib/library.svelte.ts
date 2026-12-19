@@ -3,7 +3,7 @@ import { api } from './api';
 import { app } from './app.svelte';
 import { confirmAction } from './confirm.svelte';
 import { askDestination } from './destination.svelte';
-import { activeDrafts, buildEntries, downloadedRemoval, draftId, isStatusDone, planQueue, remainingCount, remainingRequests, removalPatches, requestFileCount, visibleFiles, type Entry, type HeaderSort, type Location, type QueueRequest, type Rank, type SourceFilter } from './browser';
+import { activeDrafts, buildEntries, downloadedRemoval, draftId, isStatusDone, planQueue, remainingCount, remainingRequests, removalPatches, requestFileCount, statusText, visibleFiles, type Entry, type HeaderSort, type Location, type QueueRequest, type Rank, type SourceFilter } from './browser';
 import { chooseProviders } from './providers.svelte';
 import { failedCloudStatus, PROVIDERS, type Draft, type Job, type LibraryPatch, type Provider } from './types';
 import { emptySelection, selectAll, selectItem, selectionKey } from './selection';
@@ -15,6 +15,8 @@ export function countSources(text: string): number {
 }
 
 const HOME: Location = { draft: null, path: '', flat: false };
+
+export type StatusFilter = 'all' | 'pending' | 'import-error' | ReturnType<typeof statusText>;
 
 export interface CloudView {
   label: string;
@@ -42,8 +44,9 @@ class LibraryState {
   refreshing = $state(false);
   /** Which service's torrents are shown. */
   source = $state<SourceFilter>('all');
+  status: StatusFilter = $state('all');
 
-  entries = $derived.by<Entry[]>(() => {
+  private browserEntries = $derived.by<Entry[]>(() => {
     // Only membership of the queue matters to the rows, not progress: the signature keeps the (large) row list from
     // being rebuilt on every progress event.
     app.queueSignature;
@@ -51,6 +54,15 @@ class LibraryState {
     return buildEntries(app.library, this.source, jobs, {
       location: this.location, search: this.search, videosOnly: this.videosOnly, sort: app.settings.browserSort, header: this.header, imported: app.imported
     });
+  });
+
+  entries = $derived.by(() => {
+    const status = this.status;
+    if (status === 'all') return this.browserEntries;
+    if (status === 'pending' || status === 'import-error') {
+      return this.browserEntries.filter(entry => entry.pending && this.isImportError(entry.draft) === (status === 'import-error'));
+    }
+    return this.browserEntries.filter(entry => !entry.pending && statusText(entry) === status);
   });
 
   selectedEntries = $derived(this.entries.filter((entry) => this.selected.has(entry.key)));
@@ -174,6 +186,11 @@ class LibraryState {
     this.clearSelection();
     const open = this.location.draft;
     if (open && value !== 'all' && !open.startsWith(`${value}|`)) this.navigate({ ...HOME });
+  }
+
+  setStatus(value: StatusFilter) {
+    this.status = value;
+    this.clearSelection();
   }
 
   setVideosOnly(value: boolean) {

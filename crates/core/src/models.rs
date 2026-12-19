@@ -332,9 +332,28 @@ pub struct Draft {
     pub inspection_attempts: u32,
     pub next_inspection_at: Option<DateTime<Utc>>,
     pub inspection_error: Option<Msg>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_failure: Option<InspectionFailure>,
     /// Latest state of the torrent on the service (its download to the cloud), refreshed in the background.
     #[serde(default)]
     pub cloud: Option<CloudState>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InspectionStep {
+    VerifyAccount,
+    AddTorrent,
+    CheckQueue,
+    ReadFiles,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectionFailure {
+    pub step: InspectionStep,
+    pub status: Option<u16>,
+    pub code: Option<String>,
 }
 
 /// How far a service has fetched a torrent into its own storage.

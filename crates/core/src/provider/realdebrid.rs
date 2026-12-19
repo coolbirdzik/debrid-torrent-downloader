@@ -40,7 +40,7 @@ impl RealDebrid {
 
     /// One shared limiter per client, including account checks. Only safe reads and explicit rate limits are retried;
     /// an ambiguous upload or delete is never replayed.
-    async fn request(&self, method: Method, path: &str, build: &(dyn Fn(RequestBuilder) -> RequestBuilder + Send + Sync)) -> Result<Option<Value>> {
+    async fn request(&self, method: Method, path: &str, build: &(dyn Fn(RequestBuilder) -> RequestBuilder + Send + Sync)) -> Result<(u16, Option<Value>)> {
         let url = self.base.join(path).map_err(|e| Error::invalid(e.to_string()))?;
         let mut attempt = 0u32;
         loop {
@@ -87,22 +87,27 @@ impl RealDebrid {
                 });
             }
             if body.trim().is_empty() {
-                return Ok(None);
+                return Ok((status.as_u16(), None));
             }
-            return Ok(Some(serde_json::from_str(&body)?));
+            return Ok((status.as_u16(), Some(serde_json::from_str(&body)?)));
         }
     }
 
     async fn typed<T: serde::de::DeserializeOwned>(&self, method: Method, path: &str, build: &(dyn Fn(RequestBuilder) -> RequestBuilder + Send + Sync)) -> Result<T> {
         match self.request(method, path, build).await? {
-            Some(value) => Ok(serde_json::from_value(value)?),
-            None => Err(Error::Operation(Msg::plain("Real-Debrid trả về dữ liệu trống."))),
+            (_, Some(value)) => Ok(serde_json::from_value(value)?),
+            (status, None) => Err(Error::EmptyRealDebridResponse(status)),
         }
     }
 }
 
 fn escape(value: &str) -> String {
     percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
+}
+
+fn torrent_id(value: &Value) -> Result<String> {
+    value.get("id").and_then(Value::as_str).filter(|id| !id.trim().is_empty()).map(str::to_owned)
+        .ok_or_else(|| Error::operation("Real-Debrid không trả về ID torrent.", &[]))
 }
 
 #[async_trait]
@@ -135,8 +140,8 @@ impl Debrid for RealDebrid {
         for page in 1..=100 {
             // An empty account may answer with no body at all.
             let batch: Vec<RemoteTorrent> = match self.request(Method::GET, &format!("torrents?page={page}&limit={PAGE}"), &|r| r).await? {
-                Some(value) => serde_json::from_value(value)?,
-                None => Vec::new(),
+                (_, Some(value)) => serde_json::from_value(value)?,
+                (_, None) => Vec::new(),
             };
             if batch.is_empty() {
                 break;
@@ -162,12 +167,12 @@ impl Debrid for RealDebrid {
 
     async fn add_magnet(&self, magnet: &str) -> Result<String> {
         let value: Value = self.typed(Method::POST, "torrents/addMagnet", &|r| r.form(&[("magnet", magnet)])).await?;
-        Ok(value.get("id").and_then(Value::as_str).unwrap_or_default().to_string())
+        torrent_id(&value)
     }
 
     async fn add_torrent(&self, bytes: Vec<u8>) -> Result<String> {
         let value: Value = self.typed(Method::PUT, "torrents/addTorrent", &|r| r.body(bytes.clone())).await?;
-        Ok(value.get("id").and_then(Value::as_str).unwrap_or_default().to_string())
+        torrent_id(&value)
     }
 
     async fn select_all(&self, id: &str) -> Result<()> {

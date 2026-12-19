@@ -7,7 +7,7 @@
 use chrono::Utc;
 use rdbatch_core::engine::{Allocator, DownloadSlots, Engine, Queue, Session};
 use rdbatch_core::error::{Error, Result};
-use rdbatch_core::models::{CloudKind, CloudState, Draft, Job, JobState, Msg, Persisted, PikPakAccount, PikPakTrashItem, Provider, RemoteRef, RemoteTorrent, Settings, TorBoxAccount, TorrentInfo, User};
+use rdbatch_core::models::{CloudKind, CloudState, Draft, InspectionFailure, InspectionStep, Job, JobState, Msg, Persisted, PikPakAccount, PikPakTrashItem, Provider, RemoteRef, RemoteTorrent, Settings, TorBoxAccount, TorrentInfo, User};
 use rdbatch_core::provider::{self, pikpak, Debrid, QueuedState, Timing};
 use rdbatch_core::store::Store;
 use rdbatch_core::stream::{self, StreamList, StreamSource};
@@ -969,9 +969,8 @@ impl App {
                     Err(error) => {
                         // Back off like a failed read, so one bad token never stalls the other services.
                         if cancel.is_cancelled() { return; }
-                        let message = error.friendly();
                         for key in &keys {
-                            self.with_draft(provider, key, |d| back_off(d, message.clone()));
+                            self.with_draft(provider, key, |d| back_off(d, InspectionStep::VerifyAccount, &error));
                         }
                         done += keys.len();
                         self.report_inspect(true, done, total);
@@ -1042,20 +1041,30 @@ impl App {
     /// Add one torrent to its service (once) and check its file list. Returns false when cancelled.
     async fn inspect_one(&self, engine: &Engine, provider: Provider, key: &str, username: &str, cancel: &CancellationToken) -> bool {
         let Some((source, existing_id, queued)) = self.with_draft(provider, key, |d| {
-            d.inspection_error = None;
             d.next_inspection_at = None;
             (d.source.clone(), d.torrent_id.clone(), is_held_in_service_queue(d))
         }) else { return true; };
+        let mut step = InspectionStep::AddTorrent;
         let outcome = async {
             let stored = existing_id.is_some();
             let mut torrent_id = match existing_id {
                 Some(id) => id,
                 // Never add a torrent the service is already holding in its queue: that only fails as a duplicate.
-                None => match if queued { self.resolve_queued_draft(engine, provider, key, username).await? } else { None } {
-                    Some(id) => id,
-                    None => self.add_for_draft(engine, provider, key, username, &source).await?,
-                },
+                None => {
+                    let queued_id = if queued {
+                        step = InspectionStep::CheckQueue;
+                        self.resolve_queued_draft(engine, provider, key, username).await?
+                    } else { None };
+                    match queued_id {
+                        Some(id) => id,
+                        None => {
+                            step = InspectionStep::AddTorrent;
+                            self.add_for_draft(engine, provider, key, username, &source).await?
+                        }
+                    }
+                }
             };
+            step = InspectionStep::ReadFiles;
             match self.inspect_remote(engine, provider, key, &torrent_id, cancel).await {
                 // The torrent was deleted on the service before it could be read: add the source again, once, instead of
                 // backing off forever on a dead ID. An ID that was just added is never re-added.
@@ -1066,7 +1075,9 @@ impl App {
                         d.cloud = None;
                     });
                     self.data.lock().unwrap().remote_refs.retain(|r| !(r.provider == provider && r.id == torrent_id));
+                    step = InspectionStep::AddTorrent;
                     torrent_id = self.add_for_draft(engine, provider, key, username, &source).await?;
+                    step = InspectionStep::ReadFiles;
                     self.inspect_remote(engine, provider, key, &torrent_id, cancel).await
                 }
                 other => other,
@@ -1084,6 +1095,7 @@ impl App {
                     }
                     d.files = info.files.clone();
                     d.inspection_error = None;
+                    d.inspection_failure = None;
                     d.inspection_attempts = 0;
                     d.next_inspection_at = None;
                     d.cloud = Some(CloudState { status: info.status.clone(), progress: info.progress, speed: info.speed, seeders: info.seeders });
@@ -1096,7 +1108,7 @@ impl App {
                 self.with_draft(provider, key, |d| hold_in_service_queue(d, wait));
             }
             Err(error) => {
-                self.with_draft(provider, key, |d| back_off(d, error.friendly()));
+                self.with_draft(provider, key, |d| back_off(d, step, &error));
             }
         }
         true
@@ -1766,9 +1778,18 @@ impl App {
 }
 
 /// Wait longer after each failed read of a torrent (1, 2, 4, 8 then 8 minutes).
-fn back_off(draft: &mut Draft, error: Msg) {
+fn back_off(draft: &mut Draft, step: InspectionStep, error: &Error) {
+    let (status, code) = match error {
+        Error::Api { provider, status, code, .. } => (
+            (*provider != Provider::PikPak && *status != 0).then_some(*status),
+            (!code.is_empty() && code.len() <= 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')).then(|| code.clone()),
+        ),
+        Error::EmptyRealDebridResponse(status) => (Some(*status), None),
+        _ => (None, None),
+    };
     draft.inspection_attempts += 1;
-    draft.inspection_error = Some(error);
+    draft.inspection_error = Some(error.friendly());
+    draft.inspection_failure = Some(InspectionFailure { step, status, code });
     let wait = 30u64 * 2u64.pow(draft.inspection_attempts.min(4));
     draft.next_inspection_at = Some(Utc::now() + chrono::Duration::seconds(wait as i64));
 }
@@ -1777,6 +1798,7 @@ fn back_off(draft: &mut Draft, error: Msg) {
 /// cloud status without a torrent ID marks it, so the next pass looks it up instead of adding it again.
 fn hold_in_service_queue(draft: &mut Draft, wait: Duration) {
     draft.inspection_error = None;
+    draft.inspection_failure = None;
     draft.inspection_attempts = 0;
     draft.cloud = Some(CloudState { status: "queued".into(), ..Default::default() });
     draft.next_inspection_at = Some(Utc::now() + chrono::Duration::from_std(wait).unwrap_or_else(|_| chrono::Duration::minutes(5)));
@@ -1790,6 +1812,7 @@ fn is_held_in_service_queue(draft: &Draft) -> bool {
 /// A healthy torrent can report progress before it has any files to import. Recheck on a later background pass.
 fn defer_metadata(draft: &mut Draft) {
     draft.inspection_error = None;
+    draft.inspection_failure = None;
     draft.inspection_attempts = 0;
     draft.next_inspection_at = Some(Utc::now() + chrono::Duration::seconds(10));
 }
@@ -1806,6 +1829,22 @@ fn _search_is_used_by_the_ui(_: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_failure_keeps_the_stage_and_response_code() {
+        let mut draft = Draft::default();
+        let error = Error::Api {
+            provider: Provider::RealDebrid, status: 403, code: "21".into(), message: "Too many active downloads".into(), error_code: Some(21),
+        };
+        back_off(&mut draft, InspectionStep::AddTorrent, &error);
+        let saved = serde_json::to_value(&draft).unwrap();
+        assert_eq!(saved["inspectionFailure"], serde_json::json!({ "step": "addTorrent", "status": 403, "code": "21" }));
+        assert!(draft.next_inspection_at.is_some());
+        back_off(&mut draft, InspectionStep::ReadFiles, &Error::EmptyRealDebridResponse(204));
+        assert_eq!(draft.inspection_failure.as_ref().unwrap().status, Some(204));
+        defer_metadata(&mut draft);
+        assert!(draft.inspection_error.is_none() && draft.inspection_failure.is_none());
+    }
 
     #[test]
     fn cloud_polling_continues_during_metadata_backoff() {

@@ -39,28 +39,29 @@
   import CircleHalf from 'phosphor-svelte/lib/CircleHalf';
   import CircleDashed from 'phosphor-svelte/lib/CircleDashed';
   import Clock from 'phosphor-svelte/lib/Clock';
+  import WarningCircle from 'phosphor-svelte/lib/WarningCircle';
   import TextAa from 'phosphor-svelte/lib/TextAa';
   import SortAscending from 'phosphor-svelte/lib/SortAscending';
   import SortDescending from 'phosphor-svelte/lib/SortDescending';
   import { app } from '../app.svelte';
-  import { breadcrumbs, draftId, formatBytes, isHandled, isStatusDone, isStatusPartial, magnetOf, remoteOf, thumbRequest, type Entry, type HeaderSort, type SourceFilter } from '../browser';
+  import { breadcrumbs, draftId, formatBytes, isHandled, isStatusDone, isStatusPartial, magnetOf, remoteOf, statusText, thumbRequest, type Entry, type HeaderSort, type SourceFilter } from '../browser';
   import Thumb from './Thumb.svelte';
-  import { PROVIDERS, providerLabel, type Settings } from '../types';
+  import { failedCloudStatus, PROVIDERS, providerLabel, type Draft, type Settings } from '../types';
   import Select from './Select.svelte';
   import { dialog } from '../confirm.svelte';
   import { destinationDialog } from '../destination.svelte';
   import { languageTag } from '../languages';
   import { t, tm } from '../i18n.svelte';
-  import { countSources, library, type CloudView } from '../library.svelte';
+  import { countSources, library, type CloudView, type StatusFilter } from '../library.svelte';
   import { selectionControl, selectionMouseDown } from '../selection';
   import VirtualList from './VirtualList.svelte';
+  import ImportErrorDialog from './ImportErrorDialog.svelte';
 
   const crumbs = $derived(breadcrumbs(library.location, library.drafts));
   const grid = $derived(app.settings.browserView === 'grid');
   const sources = $derived(countSources(library.input));
-  const importTotal = $derived(app.inspect.running && app.inspect.total > 0 ? app.inspect.total : library.importSummary.total);
-  const importDone = $derived(Math.min(importTotal, app.inspect.running && app.inspect.total > 0 ? app.inspect.done : library.importSummary.ready));
-  const importPercent = $derived(importTotal > 0 ? Math.max(0, Math.min(100, importDone / importTotal * 100)) : 0);
+  // Inspection passes restart on retry, so measure the torrents whose metadata is already available.
+  const importPercent = $derived(library.importSummary.total > 0 ? library.importSummary.ready / library.importSummary.total * 100 : 0);
   const importPhase = $derived(app.inspect.running ? app.settings.libraryImportPaused ? t('Đang dừng…') : t('Đang import thư viện…')
     : library.importSummary.pending === 0 ? t('Import hoàn tất')
     : app.settings.libraryImportPaused ? t('Import đã tạm dừng')
@@ -70,6 +71,15 @@
   const sourceOptions = $derived<{ value: SourceFilter; label: string }[]>([
     { value: 'all', label: t('Tất cả nguồn') },
     ...PROVIDERS.map((provider) => ({ value: provider.id as SourceFilter, label: provider.label }))
+  ]);
+  const statusOptions = $derived<{ value: StatusFilter; label: string }[]>([
+    { value: 'all', label: t('Tất cả trạng thái') },
+    { value: 'pending', label: t('Chờ đọc') },
+    { value: 'import-error', label: t('Lỗi import') },
+    { value: 'new', label: t('Chưa tải') },
+    { value: 'queued', label: t('Đã có trong hàng đợi') },
+    { value: 'partial', label: t('Đã tải một phần') },
+    { value: 'done', label: t('Đã tải xong') },
   ]);
 
   function statusLabel(entry: Entry): string {
@@ -81,16 +91,17 @@
       // Say what the service is doing (queued, fetching metadata…) instead of a generic wait.
       return cloud ? t(cloud.label) : t('Chờ đọc');
     }
-    if (entry.kind === 'folder') return t('{0}/{1} đã tải', entry.downloaded, entry.total);
+    if (entry.kind === 'folder' && statusText(entry) !== 'queued') return t('{0}/{1} đã tải', entry.downloaded, entry.total);
     return fullStatus(entry);
   }
 
   /** The long form, for tooltips: the row itself stays short. */
   function fullStatus(entry: Entry): string {
     if (entry.pending) return entry.draft.inspectionError ? tm(entry.draft.inspectionError) : statusLabel(entry);
-    const state = isStatusDone(entry) ? t('Đã tải xong') : isStatusPartial(entry) ? t('Đã tải một phần') : t('Chưa tải');
+    const status = statusText(entry);
+    const state = status === 'done' ? t('Đã tải xong') : status === 'partial' ? t('Đã tải một phần') : status === 'queued' ? t('Đã có trong hàng đợi') : t('Chưa tải');
     if (entry.kind === 'folder') return t('{0}/{1} file · {2}', entry.downloaded, entry.total, state);
-    return !isStatusDone(entry) && !isStatusPartial(entry) && entry.queued ? t('Đã có trong hàng đợi') : state;
+    return state;
   }
 
   /** A bar only when there is a number to show, or a real failure: a state without a percentage (Real-Debrid waiting
@@ -102,7 +113,14 @@
   const sizeLabel = (entry: Entry) => (entry.pending ? '—' : entry.kind === 'folder' ? t('{0} file', entry.fileCount) : formatBytes(entry.size));
   // Files already queued or downloaded are not New, even right after their torrent was imported.
   const newlyImported = (entry: Entry) => app.imported.has(draftId(entry.draft)) && !isHandled(entry);
-  const canRetryImport = (entry: Entry) => entry.pending && library.isImportError(entry.draft) && app.usableProviders.includes(entry.draft.provider);
+  const hasImportError = (entry: Entry) => entry.pending && library.isImportError(entry.draft);
+  const canRetryImport = (entry: Entry) => hasImportError(entry) && app.usableProviders.includes(entry.draft.provider);
+  let importError: { draft: Draft; cloudStatus: string | undefined } | null = $state(null);
+
+  function showImportError(entry: Entry) {
+    const status = app.cloudOf(entry.draft)?.status;
+    importError = { draft: entry.draft, cloudStatus: failedCloudStatus(status) ? status : undefined };
+  }
   const dateLabel = (entry: Entry) => (entry.addedAt ? new Date(entry.addedAt).toLocaleString(languageTag(app.settings.language), { dateStyle: 'short', timeStyle: 'short' }) : '—');
 
   async function paste() {
@@ -142,7 +160,7 @@
   // 3 (back) and 4 (forward); mouse software (Logitech, Razer…) often sends the keyboard keys BrowserBack/BrowserForward
   // instead. Cancelling both mousedown and mouseup also stops the webview from running its own history navigation.
   function mouseNav(event: MouseEvent) {
-    if (playing || (event.button !== 3 && event.button !== 4)) return;
+    if (playing || importError || (event.button !== 3 && event.button !== 4)) return;
     event.preventDefault();
     if (event.type !== 'mouseup') return;
     if (event.button === 3) library.goBack();
@@ -192,6 +210,7 @@
       ...(canPlay(entry) ? [{ label: t('Phát video'), icon: Play, weight: 'fill', action: () => play(entry) } as const] : []),
       'separator',
       { label: t('Thêm vào hàng đợi'), icon: DownloadSimple, disabled: !library.canQueue, action: () => library.queueSelected() },
+      ...(hasImportError(entry) ? [{ label: t('Chi tiết lỗi import'), icon: WarningCircle, tone: 'red', action: () => showImportError(entry) } as const] : []),
       ...(library.selectedImportErrors.length > 0
         ? [{ label: t('Thử lại import ({0})', library.selectedImportErrors.length), icon: ArrowsClockwise, tone: 'blue', weight: 'bold', action: () => library.retryImport(library.selectedImportErrors) } as const]
         : []),
@@ -214,7 +233,7 @@
   const typing = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
   function browserKeys(event: KeyboardEvent) {
-    if (playing) return; // the player owns the keyboard while it is open
+    if (playing || importError) return;
     if (event.key === 'F5' && !event.ctrlKey && !event.metaKey && !event.altKey && !dialog.open && !destinationDialog.open) {
       event.preventDefault();
       void library.refresh();
@@ -308,8 +327,14 @@
 {#snippet localStatus(entry: Entry)}
   <span class="local-status" class:done={isStatusDone(entry)} class:partial={isStatusPartial(entry)} class:queued={entry.queued && !isStatusDone(entry) && !isStatusPartial(entry)} title={fullStatus(entry)}>
     <span class="status-icon" aria-hidden="true">{@render statusIcon(entry)}</span><span class="ell">{statusLabel(entry)}</span>
+    {#if hasImportError(entry)}
+      <button class="import-action error-details" type="button" title={t('Chi tiết lỗi import')} aria-label={t('Chi tiết lỗi import')} aria-haspopup="dialog"
+        onmousedown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); showImportError(entry); }} ondblclick={(e) => e.stopPropagation()}>
+        <WarningCircle size={14} weight="bold" />
+      </button>
+    {/if}
     {#if canRetryImport(entry)}
-      <button class="retry-import" disabled={library.retrying} title={t('Thử lại import torrent này ngay')} aria-label={t('Thử lại import')}
+      <button class="import-action" disabled={library.retrying} title={t('Thử lại import torrent này ngay')} aria-label={t('Thử lại import')}
         onmousedown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); void library.retryImport([entry.draft]); }} ondblclick={(e) => e.stopPropagation()}>
         <ArrowsClockwise size={13} weight="bold" />
       </button>
@@ -361,9 +386,9 @@
       <section class="import-progress" class:complete={!app.inspect.running && library.importSummary.pending === 0} class:waiting={!app.inspect.running && library.importSummary.pending > 0} aria-label={t('Tiến độ import')}>
         <div class="import-header">
           <strong role="status">{#if app.inspect.running}<ArrowsClockwise size={14} weight="bold" class="spin" />{/if}{importPhase}</strong>
-          <span class="caption">{app.inspect.running ? t('Đã xử lý {0}/{1} mục', importDone, importTotal) : t('Đã đọc {0}/{1} mục', importDone, importTotal)} · {importPercent.toFixed(0)}%</span>
+          <span class="caption">{t('Đã đọc {0}/{1} mục', library.importSummary.ready, library.importSummary.total)} · {importPercent.toFixed(0)}%</span>
         </div>
-        <div class="import-track" role="progressbar" aria-label={t('Tiến độ import')} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(importPercent)} aria-valuetext={`${importPhase} · ${importDone}/${importTotal}`}><span style:width="{importPercent}%"></span></div>
+        <div class="import-track" role="progressbar" aria-label={t('Tiến độ import')} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(importPercent)} aria-valuetext={`${importPhase} · ${library.importSummary.ready}/${library.importSummary.total}`}><span style:width="{importPercent}%"></span></div>
         <p class="caption">{t('{0} đã đọc · {1} chờ đọc · {2} lỗi · Tất cả dịch vụ', library.importSummary.ready, library.importSummary.pending, library.importSummary.errors)}</p>
       </section>
     {/if}
@@ -419,6 +444,7 @@
         <span class="ic purple"><FilmSlate size={16} weight={library.videosOnly ? 'fill' : 'duotone'} /></span>{t('Chỉ video')}
       </button>
       <Select width="168px" label={t('Nhà cung cấp')} value={library.source} options={sourceOptions} onchange={(v: SourceFilter) => { library.setSource(v); listRef?.reveal(0); }} />
+      <Select width="170px" label={t('Trạng thái')} value={library.status} options={statusOptions} onchange={(v: StatusFilter) => { library.setStatus(v); listRef?.reveal(0); }} />
       <button class="btn icon" onclick={() => library.selectDone()} disabled={doneCount === 0} title={t('Chọn các file đã tải xong ({0})', doneCount)} aria-label={t('Chọn các file đã tải xong ({0})', doneCount)}><span class="ic green"><ListChecks size={17} weight="duotone" /></span></button>
       <button class="btn icon" onclick={() => library.toggleAll()} disabled={library.entries.length === 0} title="{t('Chọn / bỏ chọn kết quả (Ctrl+A)')}" aria-label={t('Chọn / bỏ chọn kết quả')}><span class="ic teal"><CheckSquare size={17} weight="duotone" /></span></button>
     </div>
@@ -487,6 +513,9 @@
     </div>
 
     <footer class="foot">
+      {#if library.removing === 'downloaded'}
+        <div class="remove-progress" role="progressbar" aria-label={t('Đang xóa…')}></div>
+      {/if}
       <div class="sum">
         <b>{t('Đã chọn {0} mục · {1}', library.selectedEntries.length, formatBytes(library.selectedBytes))}</b>
         <span class="caption">{t('{0} thư mục · {1} file · {2}', library.entries.filter((e) => e.kind === 'folder').length, library.entries.filter((e) => e.kind === 'file').length, formatBytes(library.entries.reduce((s, e) => s + e.size, 0)))}</span>
@@ -501,7 +530,7 @@
         {#if library.undoStack.length > 0}
           <button class="btn icon" onclick={() => library.undo()} title={t('Hoàn tác (Ctrl+Z)')} aria-label={t('Hoàn tác')}><span class="ic purple"><ArrowCounterClockwise size={16} weight="bold" /></span></button>
         {/if}
-        <button class="btn danger" disabled={library.clearing || library.downloaded.files === 0} onclick={() => library.removeDownloaded()} title={t('Bỏ khỏi thư viện mọi file đã tải xong, kể cả ngoài thư mục đang xem. Giữ file trên máy.')}>
+        <button class="btn danger" disabled={library.clearing || library.downloaded.files === 0} aria-busy={library.removing === 'downloaded'} onclick={() => library.removeDownloaded()} title={t('Bỏ khỏi thư viện mọi file đã tải xong, kể cả ngoài thư mục đang xem. Giữ file trên máy.')}>
           <span class="ic red">{#if library.removing === 'downloaded'}<ArrowsClockwise size={16} weight="bold" class="spin" />{:else}<Trash size={16} weight="duotone" />{/if}</span>{library.removing === 'downloaded' ? t('Đang xóa…') : t('Bỏ các file đã tải xong ({0})', library.downloaded.files)}
         </button>
         <button class="btn outline" disabled={library.queueing || library.remaining === 0} onclick={() => library.queueRemaining()} title={t('Thêm mọi file còn lại trong toàn bộ thư viện vào queue, kể cả ngoài bộ lọc hiện tại; bỏ qua file đã có trong queue.')}>
@@ -519,6 +548,11 @@
 
 {#if playing}
   <VideoPlayer provider={playing.provider} id={playing.torrentId} account={playing.account} title={playing.title} fileId={playing.fileId} select={playing.select} onclose={() => (playing = null)} />
+{/if}
+
+{#if importError}
+  <ImportErrorDialog draft={importError.draft} cloudStatus={importError.cloudStatus} paused={app.settings.libraryImportPaused}
+    language={app.settings.language} onclose={() => (importError = null)} />
 {/if}
 
 <style>
@@ -546,7 +580,7 @@
   @media (prefers-reduced-motion: reduce) { :global(.spin) { animation: none; } }
   .browser { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   .toolbar { display: flex; align-items: center; gap: 8px; padding: 12px 16px 0; }
-  .toolbar.second { padding-top: 10px; padding-bottom: 10px; }
+  .toolbar.second { padding-top: 10px; padding-bottom: 10px; flex-wrap: wrap; }
   .nav { display: flex; }
   .crumbs { flex: 1; min-width: 0; display: flex; align-items: center; overflow: hidden; white-space: nowrap; }
   .crumb { padding: 4px 9px; border-radius: 999px; color: var(--muted); font-size: 12px; font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
@@ -569,7 +603,7 @@
   .seg .btn.on .ic, .toggle.on .ic { color: var(--chosen-icon); }
   .hcell { display: inline-flex; align-items: center; gap: 4px; font: inherit; color: inherit; padding: 3px 8px; margin-left: -8px; border-radius: 999px; justify-self: start; transition: background 0.15s; }
   .hcell:hover, .hcell.active { color: var(--ink); background: var(--hover); }
-  .search { position: relative; flex: 1; }
+  .search { position: relative; flex: 1 1 130px; min-width: 0; }
   .search .ic { position: absolute; left: 13px; top: 10px; }
   .search input { padding-left: 36px; border-radius: 999px; }
   .cols { display: grid; grid-template-columns: 46px minmax(200px, 1fr) 112px 90px 132px 210px; align-items: center; padding: 0 16px 0 0; }
@@ -592,9 +626,10 @@
   .local-status.partial { color: var(--partial); }
   .local-status.queued { color: var(--accent); }
   .status-icon { display: inline-flex; flex: none; }
-  .retry-import { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 999px; background: var(--subtle); color: var(--accent); cursor: pointer; transition: background 0.15s; }
-  .retry-import:hover:not(:disabled) { background: var(--hover); }
-  .retry-import:disabled { opacity: 0.5; cursor: default; }
+  .import-action { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 999px; background: var(--subtle); color: var(--accent); cursor: pointer; transition: background 0.15s; }
+  .import-action:hover:not(:disabled) { background: var(--hover); }
+  .import-action:disabled { opacity: 0.5; cursor: default; }
+  .import-action.error-details { color: var(--danger); background: var(--danger-soft); }
   .tile .local-status { font-size: 10px; }
   .empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; }
   .tile { position: relative; width: 160px; height: 206px; padding: 12px; border-radius: 20px; display: flex; flex-direction: column; gap: 4px; transition: background 0.15s, box-shadow 0.15s; }
@@ -624,7 +659,11 @@
   .host-progress.idle .progress-value { color: var(--muted); }
   .tile .host-progress { padding-right: 0; }
   .bar.mini { height: 4px; }
-  .foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; flex-wrap: wrap; }
+  .foot { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; flex-wrap: wrap; }
+  .remove-progress { position: absolute; inset: 0 16px auto; height: 4px; border-radius: 999px; overflow: hidden; background: var(--danger-soft); pointer-events: none; }
+  .remove-progress::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 26%, var(--icon-red) 50%, transparent 74%); animation: removal-sweep 1.4s ease-in-out infinite; }
+  @keyframes removal-sweep { from { transform: translateX(-74%); } to { transform: translateX(74%); } }
+  @media (prefers-reduced-motion: reduce) { .remove-progress::after { animation: none; } }
   @media (max-width: 1100px) {
     .head { margin-bottom: 12px; }
     .head > div:first-child { flex: 1 1 220px; min-width: 0; }
