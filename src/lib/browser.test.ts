@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeDrafts, breadcrumbs, buildEntries, draftId, filterFiles, formatBytes, isDraftHandled, isHandled, isStatusDone, isStatusPartial, planQueue, queueRequests, queuedFileCount, queuedLookup, remainingCount, remainingRequests, removalPatches, downloadedRemoval, type BrowserQuery } from './browser';
+import { activeDrafts, breadcrumbs, buildEntries, cycleColumnSort, sortColumns, draftId, filterFiles, formatBytes, isDraftHandled, isHandled, isStatusDone, isStatusPartial, planQueue, queueRequests, queuedFileCount, queuedLookup, remainingCount, remainingRequests, removalPatches, downloadedRemoval, type BrowserQuery } from './browser';
 import type { Draft, Job } from './types';
 
 const file = (id: number, path: string, bytes = 100) => ({ id, path, bytes, selected: 1 });
@@ -12,7 +12,7 @@ function draft(overrides: Partial<Draft> = {}): Draft {
   };
 }
 
-const query = (overrides: Partial<BrowserQuery> = {}): BrowserQuery => ({ location: { draft: null, path: '', flat: false }, search: '', videosOnly: false, sort: 'name', header: null, ...overrides });
+const query = (overrides: Partial<BrowserQuery> = {}): BrowserQuery => ({ location: { draft: null, path: '', flat: false }, search: '', videosOnly: false, sort: 'name', columnSorts: [], ...overrides });
 const job = (overrides: Partial<Job> = {}): Job => ({
   id: 'j1', provider: 'realDebrid', source: '', sourceKey: 'btih:AAA', torrentId: null, remoteAccount: null, selectedFileIds: [1], outputDirectory: null, targetDirectory: null, flattenFiles: null, files: [], name: 'Show',
   state: 'queued', detail: { key: '', args: [] }, remoteProgress: 0, localProgress: 0, totalBytes: 0, isActive: false, isStopping: false, isRemoving: false, ...overrides
@@ -61,13 +61,47 @@ describe('browser entries', () => {
     expect(isStatusPartial(s02)).toBe(true);
   });
 
+  it.each(sortColumns)('cycles %s through descending, ascending and default independently', (column) => {
+    const other = cycleColumnSort([], column === 'name' ? 'source' : 'name');
+    const desc = cycleColumnSort(other, column);
+    const asc = cycleColumnSort(desc, column);
+    expect(desc).toEqual([{ column, direction: 'desc' }, ...other]);
+    expect(asc).toEqual([{ column, direction: 'asc' }, ...other]);
+    expect(cycleColumnSort(asc, column)).toEqual(other);
+  });
+
+  it('uses the latest change first, then breaks ties with other active columns', () => {
+    const d = draft({ files: [file(1, '/A.mkv', 9), file(2, '/B.mkv', 9), file(3, '/C.mkv', 1)] });
+    const order = (columnSorts: BrowserQuery['columnSorts']) =>
+      buildEntries([d], 'all', [], query({ videosOnly: true, columnSorts })).map((entry) => entry.name);
+    const bySize = cycleColumnSort(cycleColumnSort([], 'name'), 'size');
+    expect(order(bySize)).toEqual(['B.mkv', 'A.mkv', 'C.mkv']);
+    const byName = cycleColumnSort(bySize, 'name');
+    expect(order(byName)).toEqual(['A.mkv', 'B.mkv', 'C.mkv']);
+    expect(cycleColumnSort(byName, 'name')).toEqual([{ column: 'size', direction: 'desc' }]);
+  });
+
+  it('breaks date ties before insertion order and restores recent imports after clearing all columns', () => {
+    const a = draft({ name: 'A', sourceKey: 'a' });
+    const b = draft({ name: 'B', sourceKey: 'b' });
+    const c = draft({ name: 'C', sourceKey: 'c' });
+    const imported = new Map([[draftId(c), 1]]);
+    const order = (columnSorts: BrowserQuery['columnSorts']) =>
+      buildEntries([c, a, b], 'all', [], query({ sort: 'added-desc', imported, columnSorts })).map((entry) => entry.name);
+    const byDate = cycleColumnSort(cycleColumnSort([], 'name'), 'added');
+    expect(order(byDate)).toEqual(['C', 'B', 'A']);
+    const clearName = cycleColumnSort(cycleColumnSort(byDate, 'name'), 'name');
+    expect(order(clearName)).toEqual(['B', 'A', 'C']);
+    expect(order(cycleColumnSort(cycleColumnSort(clearName, 'added'), 'added'))).toEqual(['C', 'B', 'A']);
+  });
+
   it('sorts by added date and by header column', () => {
     const older = draft({ sourceKey: 'btih:OLD', name: 'Older', addedAt: '2024-01-01T00:00:00Z' });
     const newer = draft({ sourceKey: 'btih:NEW', name: 'Newer', addedAt: '2024-06-01T00:00:00Z' });
     expect(buildEntries([older, newer], 'realDebrid', [], query({ sort: 'added-desc' })).map((e) => e.name)).toEqual(['Newer', 'Older']);
     expect(buildEntries([older, newer], 'realDebrid', [], query({ sort: 'added-asc' })).map((e) => e.name)).toEqual(['Older', 'Newer']);
-    expect(buildEntries([older, newer], 'realDebrid', [], query({ header: { column: 'name', direction: 'desc' } })).map((e) => e.name)).toEqual(['Older', 'Newer']);
-    expect(buildEntries([older, newer], 'realDebrid', [], query({ header: { column: 'added', direction: 'desc' } })).map((e) => e.name)).toEqual(['Newer', 'Older']);
+    expect(buildEntries([older, newer], 'realDebrid', [], query({ columnSorts: [{ column: 'name', direction: 'desc' }] })).map((e) => e.name)).toEqual(['Older', 'Newer']);
+    expect(buildEntries([older, newer], 'realDebrid', [], query({ columnSorts: [{ column: 'added', direction: 'desc' }] })).map((e) => e.name)).toEqual(['Newer', 'Older']);
   });
 
   it('keeps the chosen order even when download status differs', () => {
@@ -75,7 +109,7 @@ describe('browser entries', () => {
     const newer = draft({ sourceKey: 'btih:NEW', name: 'Newer', addedAt: '2024-06-01T00:00:00Z', downloadedFileIds: [1, 2, 3, 4] });
     expect(buildEntries([older, newer], 'realDebrid', [], query({ sort: 'added-desc' })).map((e) => e.name)).toEqual(['Newer', 'Older']);
     expect(buildEntries([older, newer], 'realDebrid', [], query({ sort: 'added-asc' })).map((e) => e.name)).toEqual(['Older', 'Newer']);
-    expect(buildEntries([older, newer], 'realDebrid', [], query({ header: { column: 'name', direction: 'asc' } })).map((e) => e.name)).toEqual(['Newer', 'Older']);
+    expect(buildEntries([older, newer], 'realDebrid', [], query({ columnSorts: [{ column: 'name', direction: 'asc' }] })).map((e) => e.name)).toEqual(['Newer', 'Older']);
   });
 
   it('sorts names naturally (Ep 2 before Ep 10)', () => {
@@ -112,7 +146,7 @@ describe('browser entries', () => {
       expect(buildEntries([a, z], 'all', [], query({ sort, imported })).map((entry) => entry.name)).toEqual(['A', 'Z']);
     }
     for (const column of ['name', 'added'] as const) {
-      expect(buildEntries([a, z], 'all', [], query({ sort: 'added-desc', header: { column, direction: 'asc' }, imported })).map((entry) => entry.name)).toEqual(['A', 'Z']);
+      expect(buildEntries([a, z], 'all', [], query({ sort: 'added-desc', columnSorts: [{ column, direction: 'asc' }], imported })).map((entry) => entry.name)).toEqual(['A', 'Z']);
     }
   });
 });

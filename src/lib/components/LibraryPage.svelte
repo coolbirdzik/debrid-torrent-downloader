@@ -33,7 +33,6 @@
   import SquaresFour from 'phosphor-svelte/lib/SquaresFour';
   import ArrowsDownUp from 'phosphor-svelte/lib/ArrowsDownUp';
   import CaretDown from 'phosphor-svelte/lib/CaretDown';
-  import CaretUp from 'phosphor-svelte/lib/CaretUp';
   import Check from 'phosphor-svelte/lib/Check';
   import CheckCircle from 'phosphor-svelte/lib/CheckCircle';
   import CircleHalf from 'phosphor-svelte/lib/CircleHalf';
@@ -44,7 +43,7 @@
   import SortAscending from 'phosphor-svelte/lib/SortAscending';
   import SortDescending from 'phosphor-svelte/lib/SortDescending';
   import { app } from '../app.svelte';
-  import { breadcrumbs, draftId, formatBytes, isHandled, isStatusDone, isStatusPartial, magnetOf, remoteOf, statusText, thumbRequest, type Entry, type HeaderSort, type SourceFilter } from '../browser';
+  import { breadcrumbs, cycleColumnSort, draftId, formatBytes, isHandled, isStatusDone, isStatusPartial, magnetOf, remoteOf, sortColumns, statusText, thumbRequest, type Entry, type SourceFilter } from '../browser';
   import Thumb from './Thumb.svelte';
   import { failedCloudStatus, PROVIDERS, providerLabel, type Draft, type Settings } from '../types';
   import Select from './Select.svelte';
@@ -175,13 +174,17 @@
   ]);
   const currentSort = $derived(sorts.find((s) => s.value === app.settings.browserSort) ?? sorts[0]);
   const columnLabels = $derived({ name: t('Tên file'), source: t('Nguồn'), size: t('Dung lượng'), added: t('Ngày thêm'), status: t('Trạng thái') });
-  const sortShort = $derived(library.header ? columnLabels[library.header.column] : currentSort.short);
+  const modes = $derived({ default: t('Mặc định'), desc: t('Giảm dần'), asc: t('Tăng dần') });
+  const primary = $derived(library.columnSorts[0]);
+  const sortSummary = $derived(primary ? library.columnSorts.map(({ column, direction }) => `${columnLabels[column]} · ${modes[direction]}`).join(', ') : currentSort.label);
+  let browserHeight = $state(0);
   let sortOpen = $state(false);
   let sortBox: HTMLDivElement | undefined = $state();
 
   function chooseSort(value: Settings['browserSort']) {
     sortOpen = false;
-    library.header = null;
+    library.columnSorts = [];
+    listRef?.reveal(0);
     void app.setSettings({ browserSort: value });
   }
 
@@ -224,10 +227,9 @@
     ];
   }
 
-  /** Header click cycles ascending → descending → off. */
-  function sortBy(column: NonNullable<HeaderSort>['column']) {
-    const now = library.header;
-    library.header = now?.column !== column ? { column, direction: 'asc' } : now.direction === 'asc' ? { column, direction: 'desc' } : null;
+  function sortBy(column: typeof sortColumns[number]) {
+    library.columnSorts = cycleColumnSort(library.columnSorts, column);
+    listRef?.reveal(0);
   }
 
   const typing = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
@@ -286,12 +288,24 @@
 
 <svelte:window onmousedown={mouseNav} onmouseup={mouseNav} onkeydown={browserKeys} onpointerdown={closeSortOutside} />
 
-{#snippet headerCell(column: NonNullable<HeaderSort>['column'], label: string)}
-  {@const active = library.header?.column === column}
-  <button class="hcell" class:active onclick={() => sortBy(column)} title={t('Sắp xếp theo cột {0}. Bấm lần nữa để đảo chiều, lần thứ ba để bỏ.', label)}>
-    {label}
-    {#if active && library.header?.direction === 'asc'}<CaretUp size={12} weight="bold" />{:else if active}<CaretDown size={12} weight="bold" />{/if}
-  </button>
+{#snippet columnButtons(inMenu: boolean)}
+  {#each sortColumns as column (column)}
+    {@const label = columnLabels[column]}
+    {@const index = library.columnSorts.findIndex((sort) => sort.column === column)}
+    {@const mode = library.columnSorts[index]?.direction ?? 'default'}
+    {@const ranked = index >= 0 && library.columnSorts.length > 1}
+    {@const description = [label, modes[mode], ranked ? t('Ưu tiên {0}', index + 1) : ''].filter(Boolean).join(' · ')}
+    <button class={inMenu ? 'menu-item' : 'hcell'} class:active={index >= 0}
+      role={inMenu ? 'menuitem' : undefined} aria-label={description}
+      onclick={() => sortBy(column)} title={description + '\n' + t('Sắp xếp theo cột {0}. Bấm lần nữa để đảo chiều, lần thứ ba để bỏ.', label)}>
+      <span class="ell grow">{label}</span>
+      {#if inMenu}<span class="caption">{modes[mode]}</span>{/if}
+      <span class="direction" class:up={mode === 'asc'} aria-hidden="true">
+        {#if index < 0}<ArrowsDownUp size={12} />{:else}<CaretDown size={12} weight="bold" />{/if}
+      </span>
+      {#if ranked}<span class="rank" aria-hidden="true">{index + 1}</span>{/if}
+    </button>
+  {/each}
 {/snippet}
 
 {#snippet kindIcon(entry: Entry, size: number)}
@@ -394,7 +408,7 @@
     {/if}
   </div>
 
-  <div class="browser card">
+  <div class="browser card" bind:clientHeight={browserHeight}>
     <div class="toolbar">
       <div class="nav">
         <button class="btn icon" onclick={() => library.goBack()} disabled={library.back.length === 0} title="{t('Quay lại (Alt+Left)')}" aria-label={t('Quay lại')}><ArrowLeft size={16} /></button>
@@ -413,18 +427,28 @@
         <span class="ic blue"><ArrowsClockwise size={16} weight="bold" class={library.refreshing ? 'spin' : ''} /></span>{t(library.refreshing ? 'Đang làm mới…' : 'Làm mới')}
       </button>
       <div class="sort" bind:this={sortBox}>
-        <button class="btn outline sort-btn" onclick={() => (sortOpen = !sortOpen)} aria-haspopup="menu" aria-expanded={sortOpen} aria-label={t('Sắp xếp thư viện')} title={t('Sắp xếp: {0}', library.header ? sortShort : currentSort.label)}>
-          <span class="ic blue"><ArrowsDownUp size={16} weight="bold" /></span>{sortShort}<CaretDown size={12} weight="bold" />
+        <button class="btn outline sort-btn" onclick={() => (sortOpen = !sortOpen)} aria-haspopup="menu" aria-expanded={sortOpen} aria-label={t('Sắp xếp thư viện') + ' · ' + sortSummary} title={t('Sắp xếp: {0}', sortSummary)}>
+          <span class="ic blue">
+            {#if primary?.direction === 'desc'}<SortDescending size={16} weight="bold" />
+            {:else if primary}<SortAscending size={16} weight="bold" />
+            {:else}<ArrowsDownUp size={16} weight="bold" />{/if}
+          </span>
+          {primary ? columnLabels[primary.column] : currentSort.short}
+          {#if library.columnSorts.length > 1}+{library.columnSorts.length - 1}{/if}
+          <span class="direction" class:up={sortOpen}><CaretDown size={12} weight="bold" /></span>
         </button>
         {#if sortOpen}
-          <div class="menu card menu-glass" role="menu" aria-label={t('Sắp xếp thư viện')}>
+          <div class="menu card menu-glass" style:max-height="{browserHeight - 64}px" role="menu" aria-label={t('Sắp xếp thư viện')}>
+            {@render columnButtons(true)}
+            <hr />
             {#each sorts as sort (sort.value)}
-              <button class="menu-item" role="menuitemradio" aria-checked={sort.value === app.settings.browserSort} onclick={() => chooseSort(sort.value)}>
+              {@const checked = sort.value === app.settings.browserSort && !primary}
+              <button class="menu-item" role="menuitemradio" aria-checked={checked} onclick={() => chooseSort(sort.value)}>
                 <span class="ic {sort.value === 'name' ? 'purple' : 'teal'}">
                   {#if sort.value === 'name'}<TextAa size={16} weight="bold" />{:else if sort.value === 'added-desc'}<SortDescending size={16} weight="bold" />{:else}<SortAscending size={16} weight="bold" />{/if}
                 </span>
                 <span class="grow">{sort.label}</span>
-                {#if sort.value === app.settings.browserSort && !library.header}<Check size={14} weight="bold" />{/if}
+                {#if checked}<Check size={14} weight="bold" />{/if}
               </button>
             {/each}
           </div>
@@ -450,7 +474,7 @@
     </div>
 
     {#if !grid}
-      <div class="cols head-row"><span></span>{@render headerCell('name', columnLabels.name)}{@render headerCell('source', columnLabels.source)}{@render headerCell('size', columnLabels.size)}{@render headerCell('added', columnLabels.added)}{@render headerCell('status', columnLabels.status)}</div>
+      <div class="cols head-row"><span></span>{@render columnButtons(false)}</div>
     {/if}
 
     <div class="body">
@@ -556,10 +580,10 @@
 {/if}
 
 <style>
-  .page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .page { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow-y: auto; }
   .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
   .actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
-  .add { padding: 16px 18px; margin-bottom: 16px; position: relative; overflow: hidden; }
+  .add { flex: none; padding: 16px 18px; margin-bottom: 16px; position: relative; overflow: hidden; }
   .label { display: block; margin-bottom: 8px; }
   .add-grid { display: grid; grid-template-columns: 1fr 190px; gap: 20px; }
   .input .row { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
@@ -578,7 +602,7 @@
   :global(.spin) { animation: spin 1.2s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { :global(.spin) { animation: none; } }
-  .browser { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .browser { flex: 1; min-height: 320px; display: flex; flex-direction: column; overflow: hidden; }
   .toolbar { display: flex; align-items: center; gap: 8px; padding: 12px 16px 0; }
   .toolbar.second { padding-top: 10px; padding-bottom: 10px; flex-wrap: wrap; }
   .nav { display: flex; }
@@ -589,10 +613,15 @@
   .sep { color: var(--muted); }
   .sort { position: relative; }
   .sort-btn { gap: 6px; }
-  .menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; min-width: 228px; padding: 6px; display: flex; flex-direction: column; gap: 2px; border-radius: 18px; }
-  .menu-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 12px; font-size: 12px; text-align: left; transition: background 0.15s; }
+  .menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; min-width: 284px; width: max-content; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; border-radius: 18px; }
+  .menu hr { width: 100%; margin: 3px 0; border: none; border-top: 1px solid var(--track); }
+  .menu-item { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 12px; font-size: 12px; text-align: left; transition: background 0.15s; }
   .menu-item:hover { background: var(--hover); }
-  .menu-item[aria-checked='true'] { background: var(--selected); }
+  .menu-item[aria-checked='true'], .menu-item.active { background: var(--selected); }
+  .direction { display: inline-flex; opacity: 0.7; transition: transform 180ms ease-out, opacity 150ms; }
+  .direction.up { transform: rotate(180deg); }
+  .active .direction { color: var(--accent); opacity: 1; }
+  .rank { font-size: 10px; font-weight: 700; color: var(--accent); }
   .grow { flex: 1; }
   .menu-item:disabled { opacity: 0.45; pointer-events: none; }
   /* Segmented control: options on a soft track. */
@@ -601,15 +630,13 @@
   /* The active option wears the accent: the chosen tokens (cobalt pill with a cyan icon, like the logo). */
   .seg .btn.on, .toggle.on, .seg .btn.on:hover:not(:disabled), .toggle.on:hover:not(:disabled) { background: var(--chosen-bg); color: var(--chosen-ink); }
   .seg .btn.on .ic, .toggle.on .ic { color: var(--chosen-icon); }
-  .hcell { display: inline-flex; align-items: center; gap: 4px; font: inherit; color: inherit; padding: 3px 8px; margin-left: -8px; border-radius: 999px; justify-self: start; transition: background 0.15s; }
+  .hcell { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; min-width: 0; font: inherit; color: inherit; padding: 4px 6px; margin-left: -6px; border-radius: 999px; justify-self: start; transition: background 0.15s, color 0.15s; }
   .hcell:hover, .hcell.active { color: var(--ink); background: var(--hover); }
   .search { position: relative; flex: 1 1 130px; min-width: 0; }
   .search .ic { position: absolute; left: 13px; top: 10px; }
-  .search input { padding-left: 36px; border-radius: 999px; }
-  .cols { display: grid; grid-template-columns: 46px minmax(200px, 1fr) 112px 90px 132px 210px; align-items: center; padding: 0 16px 0 0; }
+  .search input { padding-left: 36px; border-radius: 999px; text-overflow: ellipsis; }
+  .cols { display: grid; grid-template-columns: 46px minmax(180px, 1fr) 112px 100px 132px 210px; align-items: center; padding: 0 16px 0 0; }
   .head-row { height: 34px; margin: 0 8px; color: var(--muted); font-size: 11px; font-weight: 600; }
-  .head-row span:first-child { grid-column: 1; }
-  .head-row span:nth-child(2) { padding-left: 0; }
   .body { flex: 1; min-height: 0; position: relative; }
   .item { height: 48px; cursor: default; }
   .item input { justify-self: center; }
@@ -635,6 +662,16 @@
   .tile { position: relative; width: 160px; height: 206px; padding: 12px; border-radius: 20px; display: flex; flex-direction: column; gap: 4px; transition: background 0.15s, box-shadow 0.15s; }
   .tile:hover { background: var(--hover); }
   .tile.on { background: var(--selected); }
+  @media (prefers-reduced-motion: no-preference) {
+    .body :global(.viewport) { animation: view-in 180ms var(--ease-out); }
+    .tile { transition: background 150ms, box-shadow 150ms, translate 180ms var(--ease-out); }
+    .tile:hover { translate: 0 -2px; }
+    .tile:active { translate: 0; }
+    .preview :global(.thumb-img) { transition: scale 220ms var(--ease-out); }
+    .tile:hover .preview :global(.thumb-img) { scale: 1.03; }
+    .import-track > span { transition: width 220ms ease-out; }
+  }
+  @keyframes view-in { from { opacity: 0.45; translate: 0 4px; } }
   .tile > * { flex: none; }
   /* 16:9 preview: the video's frame when there is one, else the file-type icon on a soft panel. */
   .preview { position: relative; height: 76px; border-radius: 12px; overflow: hidden; background: var(--subtle); display: grid; place-items: center; }
@@ -673,9 +710,22 @@
     .import-progress { margin-top: 8px; padding: 8px 10px; gap: 6px; }
     .toolbar { padding-top: 8px; }
     .toolbar.second { padding-top: 6px; padding-bottom: 6px; }
-    .foot { padding-top: 8px; padding-bottom: 8px; }
-    .cols { grid-template-columns: 42px minmax(140px, 1fr) 100px 72px 106px 168px; }
+    .search { flex-basis: 84px; }
+    .foot { padding: 8px 12px; gap: 6px; }
+    .foot .btn { padding-inline: 8px; }
+    .cols { grid-template-columns: 42px minmax(130px, 1fr) 86px 96px 100px 160px; }
     .host-progress { gap: 4px; padding-right: 4px; }
+  }
+  @media (max-height: 740px) {
+    .menu-item { padding-block: 5px; }
+    .head, .add { margin-bottom: 8px; }
+    .add { padding: 10px 12px; }
+    .label, .input .row { margin: 0; }
+    .input textarea { height: 56px; min-height: 56px; }
+    .import-progress { padding: 6px 10px; margin-top: 4px; gap: 4px; }
+    .import-progress.complete { display: grid; grid-template-columns: auto 1fr; column-gap: 16px; }
+    .complete .import-track { grid-area: 2 / 1 / 3 / -1; }
+    .complete p { text-align: right; }
   }
   .sum { display: flex; flex-direction: column; min-width: 0; }
 </style>

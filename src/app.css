@@ -276,7 +276,26 @@ input[type='checkbox']:checked::after { content: ''; width: 9px; height: 5px; bo
 ::-webkit-scrollbar-thumb { background: var(--track); border-radius: 999px; border: 3px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* Keep page transitions free of transforms so fixed menus and the player stay viewport-relative. */
+@media (prefers-reduced-motion: no-preference) {
+  :root { --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .page-host > .page { animation: page-in 180ms var(--ease-out); }
+  .rail .nav .ic { display: inline-flex; transition: scale 160ms var(--ease-out); }
+  .rail .nav:hover .ic, .rail .nav.on .ic { scale: 1.12; }
+  .rail .nav:active .ic { scale: 0.94; }
+  .menu-glass { animation: menu-in 140ms var(--ease-out); }
+  .scrim, dialog[open]::backdrop { animation: fade-in 160ms ease-out; }
+  .dialog, dialog[open] { animation: dialog-in 200ms var(--ease-out); }
+  .toast { animation: toast-in 220ms var(--ease-out); }
+  input[type='checkbox']:checked::after { animation: check-in 150ms var(--ease-out); }
+}
+@keyframes page-in { from { opacity: 0.35; } }
+@keyframes menu-in { from { opacity: 0; translate: 0 -4px; } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes dialog-in { from { opacity: 0; translate: 0 8px; scale: 0.98; } }
+@keyframes toast-in { from { opacity: 0; translate: 12px 0; } }
+@keyframes check-in { from { scale: 0.5; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 
 /* Busy indicator for icons that replace themselves while an action runs. */
 .spin { animation: spin 1s linear infinite; }

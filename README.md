@@ -56,8 +56,10 @@ unrestricting every link and feeding the links to a download manager. DebridDock
 
 - Browse every torrent as **folders and files**, with back, forward and up navigation (mouse side buttons, Alt+←/→
   and Backspace work too), breadcrumbs and an **All files** flat view.
-- **List or grid view**, newest added first by default, sorting by name or date added, and sortable columns
-  (name, provider, size, date and status). The **Provider** filter is always available, including in an empty library.
+- **List or grid view**, newest added first by default. Click a column header or choose a column in the sort menu
+  to cycle through default → descending → ascending → default. The last column changed takes priority and other
+  active columns break ties. Choose a sort preset to clear all column priorities.
+  The **Provider** filter is always available, including in an empty library.
 - **Search** across folders and subfolders, and a **Videos only** filter that surfaces every video in the current
   folder tree.
 - **Import progress** shows the processed count and percentage for the active pass, with ready, pending and error

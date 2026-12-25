@@ -4,7 +4,18 @@
 import { providerLabel, type Draft, type Job, type LibraryPatch, type Provider, type TorrentFile } from './types';
 
 export type SortMode = 'name' | 'added-desc' | 'added-asc';
-export type HeaderSort = { column: 'name' | 'source' | 'size' | 'added' | 'status'; direction: 'asc' | 'desc' } | null;
+export const sortColumns = ['name', 'source', 'size', 'added', 'status'] as const;
+export type SortColumn = typeof sortColumns[number];
+export type ColumnSort = { column: SortColumn; direction: 'asc' | 'desc' };
+
+/** The last column changed leads. Clearing one leaves the other columns in priority order. */
+export function cycleColumnSort(sorts: readonly ColumnSort[], column: SortColumn): ColumnSort[] {
+  const current = sorts.find((sort) => sort.column === column);
+  const rest = sorts.filter((sort) => sort.column !== column);
+  if (current?.direction === 'asc') return rest;
+  return [{ column, direction: current ? 'asc' : 'desc' }, ...rest];
+}
+
 /** Which service's torrents the Library shows. */
 export type SourceFilter = Provider | 'all';
 
@@ -298,7 +309,7 @@ export interface BrowserQuery {
   search: string;
   videosOnly: boolean;
   sort: SortMode;
-  header: HeaderSort;
+  columnSorts: readonly ColumnSort[];
   imported?: ReadonlyMap<string, number>;
 }
 
@@ -390,32 +401,36 @@ export function buildEntries(library: Draft[], source: SourceFilter, jobs: Job[]
   return sortEntries(entries, drafts, query);
 }
 
-export function sortEntries(entries: Entry[], drafts: Draft[], query: Pick<BrowserQuery, 'sort' | 'header' | 'imported'>): Entry[] {
+export function sortEntries(entries: Entry[], drafts: Draft[], query: Pick<BrowserQuery, 'sort' | 'columnSorts' | 'imported'>): Entry[] {
   const position = new Map(drafts.map((d, index) => [draftId(d), index]));
   const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
   // Insertion order breaks ties between torrents added in the same instant (or without a date): later entries are newer.
   const added = (left: Entry, right: Entry) => left.addedAt - right.addedAt || (position.get(draftId(left.draft)) ?? 0) - (position.get(draftId(right.draft)) ?? 0);
+  const dateDirection = query.columnSorts.length
+    ? query.columnSorts.find((sort) => sort.column === 'added')?.direction
+    : query.sort === 'name' ? null : query.sort === 'added-desc' ? 'desc' : 'asc';
   // Recent metadata arrivals lead the default newest-first view, including recursive video/search results.
   // Explicit column, oldest-first and name sorts retain their chosen order.
   return entries.sort((left, right) => {
     const folders = Number(right.kind === 'folder') - Number(left.kind === 'folder');
     if (folders) return folders;
-    if (!query.header && query.sort === 'added-desc') {
+    if (!query.columnSorts.length && query.sort === 'added-desc') {
       const recent = (query.imported?.get(draftId(right.draft)) ?? 0) - (query.imported?.get(draftId(left.draft)) ?? 0);
       if (recent) return recent;
     }
-    if (query.header) {
-      const { column, direction } = query.header;
+    for (const { column, direction } of query.columnSorts) {
       const value =
         column === 'size' ? (left.kind === 'folder' ? left.total - right.total : left.size - right.size)
-        : column === 'added' ? added(left, right)
+        : column === 'added' ? left.addedAt - right.addedAt
         : column === 'status' ? collator.compare(statusText(left), statusText(right))
         : column === 'source' ? collator.compare(providerLabel(left.draft.provider), providerLabel(right.draft.provider))
         : collator.compare(left.name, right.name);
       if (value) return direction === 'desc' ? -value : value;
-    } else if (query.sort !== 'name') {
+    }
+    // Let secondary columns break date ties before falling back to insertion order.
+    if (dateDirection) {
       const date = added(left, right);
-      if (date) return query.sort === 'added-desc' ? -date : date;
+      if (date) return dateDirection === 'desc' ? -date : date;
     }
     return collator.compare(left.name, right.name) || collator.compare(left.location, right.location);
   });

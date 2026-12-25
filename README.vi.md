@@ -55,8 +55,10 @@ một mùa phim hay một loạt torrent nghĩa là phải thêm từng magnet t
 
 - Duyệt mọi torrent dưới dạng **thư mục và file**, có lùi, tiến, lên một cấp (dùng được nút bên hông chuột, Alt+←/→
   và Backspace), breadcrumb và chế độ **Tất cả file** dạng phẳng.
-- **Xem dạng danh sách hoặc lưới**, mặc định ngày thêm mới nhất lên đầu; có sắp xếp theo tên, ngày thêm và tiêu đề cột
-  (tên, nhà cung cấp, dung lượng, ngày, trạng thái). Bộ lọc **Nhà cung cấp** luôn có, kể cả khi thư viện trống.
+- **Xem dạng danh sách hoặc lưới**, mặc định mục mới nhất lên đầu. Bấm tiêu đề cột hoặc chọn cột trong menu sắp xếp
+  để chuyển giữa mặc định → giảm dần → tăng dần → mặc định. Cột vừa chỉnh được ưu tiên trước, các cột còn lại
+  phân thứ tự khi giá trị bằng nhau. Chọn một kiểu sắp xếp có sẵn để bỏ mọi ưu tiên cột.
+  Bộ lọc **Nhà cung cấp** luôn có, kể cả khi thư viện trống.
 - **Tìm kiếm** trong thư mục và mọi thư mục con, bộ lọc **Chỉ video** hiện mọi video trong cây thư mục hiện tại.
 - **Thanh tiến độ import** hiện số đã xử lý và phần trăm của lượt đang chạy, kèm số đã đọc, còn chờ và lỗi trên tất
   cả dịch vụ. Có thể dừng import, thử lại mục còn chờ và xem trạng thái chờ tài khoản hoặc chờ thử lại. Mục pending

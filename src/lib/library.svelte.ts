@@ -3,7 +3,7 @@ import { api } from './api';
 import { app } from './app.svelte';
 import { confirmAction } from './confirm.svelte';
 import { askDestination } from './destination.svelte';
-import { activeDrafts, buildEntries, downloadedRemoval, draftId, isStatusDone, planQueue, remainingCount, remainingRequests, removalPatches, requestFileCount, statusText, visibleFiles, type Entry, type HeaderSort, type Location, type QueueRequest, type Rank, type SourceFilter } from './browser';
+import { activeDrafts, buildEntries, downloadedRemoval, draftId, isStatusDone, planQueue, remainingCount, remainingRequests, removalPatches, requestFileCount, statusText, visibleFiles, type Entry, type ColumnSort, type Location, type QueueRequest, type Rank, type SourceFilter } from './browser';
 import { chooseProviders } from './providers.svelte';
 import { failedCloudStatus, PROVIDERS, type Draft, type Job, type LibraryPatch, type Provider } from './types';
 import { emptySelection, selectAll, selectItem, selectionKey } from './selection';
@@ -32,7 +32,7 @@ class LibraryState {
   rawSearch = $state('');
   search = $state('');
   videosOnly = $state(false);
-  header = $state<HeaderSort>(null);
+  columnSorts = $state.raw<ColumnSort[]>([]);
   selection = $state.raw(emptySelection());
   selected = $derived(this.selection.selected);
   undoStack = $state.raw<LibraryPatch[][]>([]);
@@ -52,7 +52,7 @@ class LibraryState {
     app.queueSignature;
     const jobs = untrack(() => app.jobs);
     return buildEntries(app.library, this.source, jobs, {
-      location: this.location, search: this.search, videosOnly: this.videosOnly, sort: app.settings.browserSort, header: this.header, imported: app.imported
+      location: this.location, search: this.search, videosOnly: this.videosOnly, sort: app.settings.browserSort, columnSorts: this.columnSorts, imported: app.imported
     });
   });
 
@@ -252,7 +252,7 @@ class LibraryState {
     this.forward = [];
     this.go({ ...HOME });
     this.undoStack = [];
-    this.header = null;
+    this.columnSorts = [];
   }
 
   /** Read the given torrents again now (every unread torrent when none are given); also resumes a paused import. */

@@ -16,7 +16,7 @@ const job = (overrides: Partial<Job> = {}): Job => ({
   id: 'j1', provider: 'realDebrid', source: '', sourceKey: 'BTIH:aaa', torrentId: null, remoteAccount: null, selectedFileIds: [1], outputDirectory: null, targetDirectory: null, flattenFiles: null, files: [], name: 'Show',
   state: 'completed', detail: { key: '', args: [] }, remoteProgress: 0, localProgress: 0, totalBytes: 0, isActive: false, isStopping: false, isRemoving: false, ...overrides
 });
-const query = (d: Draft): BrowserQuery => ({ location: { draft: draftId(d), path: 'Show', flat: false }, search: '', videosOnly: false, sort: 'name', header: null });
+const query = (d: Draft): BrowserQuery => ({ location: { draft: draftId(d), path: 'Show', flat: false }, search: '', videosOnly: false, sort: 'name', columnSorts: [] });
 const entriesOf = (d: Draft, jobs: Job[] = []) => buildEntries([d], 'realDebrid', jobs, query(d));
 
 describe('thumbnail sources', () => {
