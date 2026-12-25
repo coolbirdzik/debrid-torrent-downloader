@@ -106,7 +106,9 @@ if (dryRun) {
 
 if (!flags.has('--skip-checks')) {
   say('\nRunning the same checks as CI…');
-  runVisible('cargo', ['test', '-p', 'rdbatch-core', '--locked']);
+  // Concurrent test links can exhaust the Windows commit limit (os error 1455).
+  const jobs = process.platform === 'win32' && !process.env.CARGO_BUILD_JOBS ? ['--jobs', '1'] : [];
+  runVisible('cargo', ['test', '-p', 'rdbatch-core', '--locked', ...jobs]);
   runVisible('pnpm', ['check']);
   runVisible('pnpm', ['test']);
   runVisible('node', ['scripts/check-i18n.mjs']);
