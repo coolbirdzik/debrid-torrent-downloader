@@ -28,8 +28,7 @@ class AppState {
   settings = $state<Settings>({ ...defaults });
   // Large and replaced wholesale on every update, so keep them out of Svelte's deep proxies.
   library = $state.raw<Draft[]>([]);
-  imported = $state.raw<ReadonlyMap<string, number>>(new Map());
-  private importSequence = 0;
+  imported = $state.raw<ReadonlySet<string>>(new Set());
   private libraryGeneration = 0;
   private clearedLibraryDrafts = new Map<string, string | null>();
   jobs = $state.raw<Job[]>([]);
@@ -122,7 +121,7 @@ class AppState {
     this.accountErrors = {};
     this.settings = snapshot.settings;
     this.library = snapshot.library;
-    this.imported = new Map();
+    this.imported = new Set();
     this.libraryGeneration++;
     this.inspect = snapshot.inspect ?? { running: false, done: 0, total: 0 };
     this.clearedLibraryDrafts.clear();
@@ -216,7 +215,7 @@ class AppState {
       if (removed.has(cloudKey(draft))) this.clearedLibraryDrafts.set(cloudKey(draft), draft.addedAt);
     }
     this.library = this.library.filter(draft => !removed.has(cloudKey(draft)));
-    this.imported = new Map([...this.imported].filter(([key]) => !removed.has(key)));
+    this.imported = new Set([...this.imported].filter(key => !removed.has(key)));
     this.cloud = new Map([...this.cloud].filter(([key]) => !removed.has(key)));
   }
 
@@ -236,7 +235,7 @@ class AppState {
     const same = (d: Draft) => d.provider === draft.provider && d.sourceKey.toLowerCase() === draft.sourceKey.toLowerCase();
     const index = this.library.findIndex(same);
     if (draft.files.length > 0 && (index < 0 || this.library[index].files.length === 0)) {
-      this.imported = new Map(this.imported).set(key, ++this.importSequence);
+      this.imported = new Set(this.imported).add(key);
     }
     if (index < 0) this.library = [...this.library, draft];
     else {

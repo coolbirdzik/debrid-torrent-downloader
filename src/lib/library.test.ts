@@ -78,6 +78,22 @@ describe('Library removal', () => {
 });
 
 describe('Library import activity', () => {
+  it('keeps local Added order when older metadata arrives after a newer addition', () => {
+    const newer = draft({ sourceKey: 'btih:BBB', addedAt: '2026-01-01T00:05:00Z' });
+    emitDraft(newer);
+    const dates = () => library.entries.map(entry => entry.addedAt);
+    const expected = [Date.parse(newer.addedAt!), Date.parse(draft().addedAt!)];
+    expect(dates()).toEqual(expected);
+    emitDraft(ready());
+    expect(app.libraryBadges.newImports).toBe(1);
+    expect(dates()).toEqual(expected);
+    emitDraft(ready({ sourceKey: newer.sourceKey, addedAt: newer.addedAt }));
+    library.setVideosOnly(true);
+    expect(dates()).toEqual(expected);
+    app.apply(snapshot(app.library));
+    expect(dates()).toEqual(expected);
+  });
+
   it('counts completed imports in the navigation badge rather than pending torrents or individual files', () => {
     expect(app.libraryBadges.newImports).toBe(0);
     emitDraft(draft({ sourceKey: 'btih:WAITING', inspectionError: { key: 'Retry later', args: [] } }));
@@ -118,10 +134,10 @@ describe('Library import activity', () => {
 
   it('marks a pending-to-ready transition once, without treating later marks as another import', () => {
     emitDraft(ready());
-    const sequence = app.imported.get(draftId(draft()));
-    expect(sequence).toBeGreaterThan(0);
+    const imports = app.imported;
+    expect(imports.has(draftId(draft()))).toBe(true);
     emitDraft(ready({ downloadedFileIds: [1] }));
-    expect(app.imported.get(draftId(draft()))).toBe(sequence);
+    expect(app.imported).toBe(imports);
   });
 
   it('keeps startup files as the baseline and clears activity when resetting', () => {

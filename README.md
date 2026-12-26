@@ -56,7 +56,8 @@ unrestricting every link and feeding the links to a download manager. DebridDock
 
 - Browse every torrent as **folders and files**, with back, forward and up navigation (mouse side buttons, Alt+←/→
   and Backspace work too), breadcrumbs and an **All files** flat view.
-- **List or grid view**, newest added first by default. Click a column header or choose a column in the sort menu
+- **List or grid view** shows the newest additions first by default. **Added** records when you added the torrent
+  to your local Library. Its files and folders share that time. Click a column header or choose a column in the sort menu
   to cycle through default → descending → ascending → default. The last column changed takes priority and other
   active columns break ties. Choose a sort preset to clear all column priorities.
   The **Provider** filter is always available, including in an empty library.

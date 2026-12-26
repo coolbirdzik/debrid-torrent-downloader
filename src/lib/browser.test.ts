@@ -81,18 +81,17 @@ describe('browser entries', () => {
     expect(cycleColumnSort(byName, 'name')).toEqual([{ column: 'size', direction: 'desc' }]);
   });
 
-  it('breaks date ties before insertion order and restores recent imports after clearing all columns', () => {
+  it('breaks date ties with secondary columns and restores insertion order after clearing them', () => {
     const a = draft({ name: 'A', sourceKey: 'a' });
     const b = draft({ name: 'B', sourceKey: 'b' });
     const c = draft({ name: 'C', sourceKey: 'c' });
-    const imported = new Map([[draftId(c), 1]]);
     const order = (columnSorts: BrowserQuery['columnSorts']) =>
-      buildEntries([c, a, b], 'all', [], query({ sort: 'added-desc', imported, columnSorts })).map((entry) => entry.name);
+      buildEntries([c, a, b], 'all', [], query({ sort: 'added-desc', columnSorts })).map((entry) => entry.name);
     const byDate = cycleColumnSort(cycleColumnSort([], 'name'), 'added');
     expect(order(byDate)).toEqual(['C', 'B', 'A']);
     const clearName = cycleColumnSort(cycleColumnSort(byDate, 'name'), 'name');
     expect(order(clearName)).toEqual(['B', 'A', 'C']);
-    expect(order(cycleColumnSort(cycleColumnSort(clearName, 'added'), 'added'))).toEqual(['C', 'B', 'A']);
+    expect(order(cycleColumnSort(cycleColumnSort(clearName, 'added'), 'added'))).toEqual(['B', 'A', 'C']);
   });
 
   it('sorts by added date and by header column', () => {
@@ -118,36 +117,33 @@ describe('browser entries', () => {
     expect(buildEntries([d], 'realDebrid', [], query({ location: loc, sort: 'name' })).map((e) => e.name)).toEqual(['Ep 2.mkv', 'Ep 10.mkv']);
   });
 
-  it('brings the latest completed imports ahead of newer pending torrents', () => {
-    const first = draft({ sourceKey: 'btih:FIRST', name: 'First', addedAt: '2024-01-01T00:00:00Z' });
-    const last = draft({ sourceKey: 'btih:LAST', name: 'Last', addedAt: '2024-02-01T00:00:00Z' });
-    const pending = draft({ sourceKey: 'btih:PENDING', name: 'Pending', files: [], addedAt: '2024-06-01T00:00:00Z' });
-    const imported = new Map([[draftId(first), 1], [draftId(last), 2]]);
-    const rows = buildEntries([first, last, pending], 'all', [], query({ sort: 'added-desc', imported }));
-    expect(rows.map((entry) => entry.name)).toEqual(['Last', 'First', 'Pending']);
+  it('compares pending torrents and matching files by local Added time in search', () => {
+    const pending = draft({ sourceKey: 'btih:PENDING', name: 'Show pending', files: [], addedAt: '2024-01-01T00:00:00Z' });
+    const ready = draft({ files: [file(1, '/Show/video.mkv')] });
+    const order = (sort: Partial<BrowserQuery>) =>
+      buildEntries([pending, ready], 'all', [], query({ search: 'Show', ...sort })).map(entry => entry.name);
+    expect(order({ sort: 'added-desc' })).toEqual(['video.mkv', 'Show pending']);
+    expect(order({ sort: 'added-asc' })).toEqual(['Show pending', 'video.mkv']);
+    expect(order({ columnSorts: [{ column: 'added', direction: 'desc' }] })).toEqual(['video.mkv', 'Show pending']);
   });
 
-  it('uses import completion order for videos, flat files, search and provider filters', () => {
-    const old = draft({ sourceKey: 'btih:OLD', name: 'Old', files: [file(1, '/Old/A.mkv'), file(2, '/Old/notes.txt')] });
+  it('keeps batch insertion order as pending search results become files', () => {
+    const first = draft({ sourceKey: 'btih:FIRST', name: 'Show first', files: [] });
+    const last = draft({ name: 'Show last', files: [file(1, '/Show/last.mkv')] });
+    const order = (older: Draft) => buildEntries([older, last], 'all', [], query({ search: 'Show', sort: 'added-desc' }))
+      .map(entry => entry.draft.name);
+    expect(order(first)).toEqual(['Show last', 'Show first']);
+    expect(order({ ...first, files: [file(1, '/Show/first.mkv')] })).toEqual(['Show last', 'Show first']);
+  });
+
+  it('uses the torrent addition time for videos, flat files, search and provider filters', () => {
+    const old = draft({ sourceKey: 'btih:OLD', name: 'Old', addedAt: '2024-01-01T00:00:00Z', files: [file(1, '/Old/A.mkv'), file(2, '/Old/notes.txt')] });
     const fresh = draft({ provider: 'torBox', sourceKey: 'btih:FRESH', name: 'Fresh', files: [file(1, '/Fresh/Z.mkv'), file(2, '/Fresh/B.mkv')] });
-    const imported = new Map([[draftId(fresh), 1]]);
     for (const mode of [{ videosOnly: true }, { location: { draft: null, path: '', flat: true } }, { search: '.mkv' }]) {
-      const rows = buildEntries([old, fresh], 'all', [], query({ ...mode, sort: 'added-desc', imported }));
+      const rows = buildEntries([fresh, old], 'all', [], query({ ...mode, sort: 'added-desc' }));
       expect(rows.slice(0, 2).map((entry) => entry.name)).toEqual(['B.mkv', 'Z.mkv']);
     }
-    expect(buildEntries([old, fresh], 'realDebrid', [], query({ videosOnly: true, sort: 'added-desc', imported })).map((entry) => entry.name)).toEqual(['A.mkv']);
-  });
-
-  it('keeps explicit sorts ahead of import completion order', () => {
-    const a = draft({ sourceKey: 'btih:A', name: 'A', addedAt: '2024-01-01T00:00:00Z' });
-    const z = draft({ sourceKey: 'btih:Z', name: 'Z', addedAt: '2024-06-01T00:00:00Z' });
-    const imported = new Map([[draftId(z), 1]]);
-    for (const sort of ['name', 'added-asc'] as const) {
-      expect(buildEntries([a, z], 'all', [], query({ sort, imported })).map((entry) => entry.name)).toEqual(['A', 'Z']);
-    }
-    for (const column of ['name', 'added'] as const) {
-      expect(buildEntries([a, z], 'all', [], query({ sort: 'added-desc', columnSorts: [{ column, direction: 'asc' }], imported })).map((entry) => entry.name)).toEqual(['A', 'Z']);
-    }
+    expect(buildEntries([old, fresh], 'realDebrid', [], query({ videosOnly: true, sort: 'added-desc' })).map((entry) => entry.name)).toEqual(['A.mkv']);
   });
 });
 

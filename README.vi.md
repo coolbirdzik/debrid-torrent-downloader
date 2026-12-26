@@ -55,7 +55,8 @@ một mùa phim hay một loạt torrent nghĩa là phải thêm từng magnet t
 
 - Duyệt mọi torrent dưới dạng **thư mục và file**, có lùi, tiến, lên một cấp (dùng được nút bên hông chuột, Alt+←/→
   và Backspace), breadcrumb và chế độ **Tất cả file** dạng phẳng.
-- **Xem dạng danh sách hoặc lưới**, mặc định mục mới nhất lên đầu. Bấm tiêu đề cột hoặc chọn cột trong menu sắp xếp
+- **Xem dạng danh sách hoặc lưới**, mặc định mục mới nhất lên đầu. **Ngày thêm** là lúc bạn thêm torrent vào thư viện
+  trên máy. Mọi file và thư mục trong torrent dùng chung mốc này. Bấm tiêu đề cột hoặc chọn cột trong menu sắp xếp
   để chuyển giữa mặc định → giảm dần → tăng dần → mặc định. Cột vừa chỉnh được ưu tiên trước, các cột còn lại
   phân thứ tự khi giá trị bằng nhau. Chọn một kiểu sắp xếp có sẵn để bỏ mọi ưu tiên cột.
   Bộ lọc **Nhà cung cấp** luôn có, kể cả khi thư viện trống.

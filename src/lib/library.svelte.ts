@@ -52,7 +52,7 @@ class LibraryState {
     app.queueSignature;
     const jobs = untrack(() => app.jobs);
     return buildEntries(app.library, this.source, jobs, {
-      location: this.location, search: this.search, videosOnly: this.videosOnly, sort: app.settings.browserSort, columnSorts: this.columnSorts, imported: app.imported
+      location: this.location, search: this.search, videosOnly: this.videosOnly, sort: app.settings.browserSort, columnSorts: this.columnSorts
     });
   });
 

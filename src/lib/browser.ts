@@ -310,7 +310,6 @@ export interface BrowserQuery {
   videosOnly: boolean;
   sort: SortMode;
   columnSorts: readonly ColumnSort[];
-  imported?: ReadonlyMap<string, number>;
 }
 
 export function isStatusDone(entry: Entry) {
@@ -401,7 +400,7 @@ export function buildEntries(library: Draft[], source: SourceFilter, jobs: Job[]
   return sortEntries(entries, drafts, query);
 }
 
-export function sortEntries(entries: Entry[], drafts: Draft[], query: Pick<BrowserQuery, 'sort' | 'columnSorts' | 'imported'>): Entry[] {
+export function sortEntries(entries: Entry[], drafts: Draft[], query: Pick<BrowserQuery, 'sort' | 'columnSorts'>): Entry[] {
   const position = new Map(drafts.map((d, index) => [draftId(d), index]));
   const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
   // Insertion order breaks ties between torrents added in the same instant (or without a date): later entries are newer.
@@ -409,18 +408,15 @@ export function sortEntries(entries: Entry[], drafts: Draft[], query: Pick<Brows
   const dateDirection = query.columnSorts.length
     ? query.columnSorts.find((sort) => sort.column === 'added')?.direction
     : query.sort === 'name' ? null : query.sort === 'added-desc' ? 'desc' : 'asc';
-  // Recent metadata arrivals lead the default newest-first view, including recursive video/search results.
-  // Explicit column, oldest-first and name sorts retain their chosen order.
+  // Search can mix pending torrents with files. Both inherit the local Library addition time.
+  const dateFirst = query.columnSorts.length ? query.columnSorts[0].column === 'added' : query.sort !== 'name';
+  const size = (entry: Entry) => entry.kind === 'folder' ? entry.total : entry.size;
   return entries.sort((left, right) => {
     const folders = Number(right.kind === 'folder') - Number(left.kind === 'folder');
-    if (folders) return folders;
-    if (!query.columnSorts.length && query.sort === 'added-desc') {
-      const recent = (query.imported?.get(draftId(right.draft)) ?? 0) - (query.imported?.get(draftId(left.draft)) ?? 0);
-      if (recent) return recent;
-    }
+    if (folders && (!dateFirst || left.draft === right.draft)) return folders;
     for (const { column, direction } of query.columnSorts) {
       const value =
-        column === 'size' ? (left.kind === 'folder' ? left.total - right.total : left.size - right.size)
+        column === 'size' ? size(left) - size(right)
         : column === 'added' ? left.addedAt - right.addedAt
         : column === 'status' ? collator.compare(statusText(left), statusText(right))
         : column === 'source' ? collator.compare(providerLabel(left.draft.provider), providerLabel(right.draft.provider))
