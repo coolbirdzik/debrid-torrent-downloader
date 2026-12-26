@@ -58,8 +58,10 @@ unrestricting every link and feeding the links to a download manager. DebridDock
   and Backspace work too), breadcrumbs and an **All files** flat view.
 - **List or grid view** shows the newest additions first by default. **Added** records when you added the torrent
   to your local Library. Its files and folders share that time. Click a column header or choose a column in the sort menu
-  to cycle through default → descending → ascending → default. The last column changed takes priority and other
-  active columns break ties. Choose a sort preset to clear all column priorities.
+  in priority order. Choose **Added: newest first**, then **Size** to put the largest files first within each
+  displayed minute. **Added** alone uses the exact time. Folder size sums the visible files.
+  Click a descending column to reverse it, then click again
+  to remove it. Choosing a preset starts a new sort order.
   The **Provider** filter is always available, including in an empty library.
 - **Search** across folders and subfolders, and a **Videos only** filter that surfaces every video in the current
   folder tree.

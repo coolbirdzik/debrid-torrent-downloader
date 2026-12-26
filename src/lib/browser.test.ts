@@ -65,19 +65,20 @@ describe('browser entries', () => {
     const other = cycleColumnSort([], column === 'name' ? 'source' : 'name');
     const desc = cycleColumnSort(other, column);
     const asc = cycleColumnSort(desc, column);
-    expect(desc).toEqual([{ column, direction: 'desc' }, ...other]);
-    expect(asc).toEqual([{ column, direction: 'asc' }, ...other]);
+    expect(desc).toEqual([...other, { column, direction: 'desc' }]);
+    expect(asc).toEqual([...other, { column, direction: 'asc' }]);
     expect(cycleColumnSort(asc, column)).toEqual(other);
   });
 
-  it('uses the latest change first, then breaks ties with other active columns', () => {
+  it('keeps the first column primary when other columns are added or reversed', () => {
     const d = draft({ files: [file(1, '/A.mkv', 9), file(2, '/B.mkv', 9), file(3, '/C.mkv', 1)] });
     const order = (columnSorts: BrowserQuery['columnSorts']) =>
       buildEntries([d], 'all', [], query({ videosOnly: true, columnSorts })).map((entry) => entry.name);
-    const bySize = cycleColumnSort(cycleColumnSort([], 'name'), 'size');
+    const bySize = cycleColumnSort(cycleColumnSort([], 'size'), 'name');
     expect(order(bySize)).toEqual(['B.mkv', 'A.mkv', 'C.mkv']);
     const byName = cycleColumnSort(bySize, 'name');
     expect(order(byName)).toEqual(['A.mkv', 'B.mkv', 'C.mkv']);
+    expect(order(cycleColumnSort(byName, 'size'))).toEqual(['C.mkv', 'A.mkv', 'B.mkv']);
     expect(cycleColumnSort(byName, 'name')).toEqual([{ column: 'size', direction: 'desc' }]);
   });
 
@@ -87,11 +88,48 @@ describe('browser entries', () => {
     const c = draft({ name: 'C', sourceKey: 'c' });
     const order = (columnSorts: BrowserQuery['columnSorts']) =>
       buildEntries([c, a, b], 'all', [], query({ sort: 'added-desc', columnSorts })).map((entry) => entry.name);
-    const byDate = cycleColumnSort(cycleColumnSort([], 'name'), 'added');
+    const byDate = cycleColumnSort(cycleColumnSort([], 'added'), 'name');
     expect(order(byDate)).toEqual(['C', 'B', 'A']);
     const clearName = cycleColumnSort(cycleColumnSort(byDate, 'name'), 'name');
     expect(order(clearName)).toEqual(['B', 'A', 'C']);
     expect(order(cycleColumnSort(cycleColumnSort(clearName, 'added'), 'added'))).toEqual(['B', 'A', 'C']);
+  });
+
+  it('keeps newer additions above larger old files and breaks time ties by bytes across torrents', () => {
+    const old = draft({ sourceKey: 'old', addedAt: '2024-01-01T00:00:00Z', files: [file(1, '/Huge.mkv', 900)] });
+    const one = draft({ sourceKey: 'one', files: [file(1, '/Small.mkv', 10), file(2, '/Large.mkv', 80)] });
+    const two = draft({ sourceKey: 'two', files: [file(1, '/Medium.mkv', 50)] });
+    const byDate = cycleColumnSort([], 'added');
+    const bySize = cycleColumnSort(byDate, 'size');
+    const order = (columnSorts: BrowserQuery['columnSorts']) =>
+      buildEntries([one, old, two], 'all', [], query({ videosOnly: true, columnSorts })).map(entry => entry.name);
+    expect(order(bySize)).toEqual(['Large.mkv', 'Medium.mkv', 'Small.mkv', 'Huge.mkv']);
+    expect(order(cycleColumnSort(bySize, 'size'))).toEqual(['Small.mkv', 'Medium.mkv', 'Large.mkv', 'Huge.mkv']);
+    expect(order(cycleColumnSort(cycleColumnSort(bySize, 'added'), 'added'))[0]).toBe('Huge.mkv');
+  });
+
+  it('uses the displayed minute before Size, keeping the exact time for Added alone and final ties', () => {
+    const latest = draft({ sourceKey: 'latest', addedAt: '2026-12-26T19:42:11.271+07:00',
+      files: [file(1, '/Large.mkv', 7200), file(2, '/Small.mkv', 13)] });
+    const sameMinute = draft({ sourceKey: 'same', addedAt: '2026-12-26T19:42:00.956+07:00',
+      files: [file(1, '/Medium.mkv', 4500), file(2, '/Equal.mkv', 13)] });
+    const earlier = draft({ sourceKey: 'earlier', addedAt: '2026-12-26T19:41:59.999+07:00',
+      files: [file(1, '/Huge.mkv', 11000)] });
+    const order = (columnSorts: BrowserQuery['columnSorts']) =>
+      buildEntries([latest, sameMinute, earlier], 'all', [], query({ videosOnly: true, columnSorts })).map(entry => entry.name);
+    const added = cycleColumnSort([], 'added');
+    const both = cycleColumnSort(added, 'size');
+    expect(order(added)).toEqual(['Large.mkv', 'Small.mkv', 'Equal.mkv', 'Medium.mkv', 'Huge.mkv']);
+    expect(order(both)).toEqual(['Large.mkv', 'Medium.mkv', 'Small.mkv', 'Equal.mkv', 'Huge.mkv']);
+    expect(order(cycleColumnSort(both, 'added'))).toEqual(['Huge.mkv', 'Large.mkv', 'Medium.mkv', 'Equal.mkv', 'Small.mkv']);
+  });
+
+  it('sorts folders by the total size of visible files', () => {
+    const large = draft({ sourceKey: 'large', name: 'Large', files: [file(1, '/A', 500)] });
+    const small = draft({ sourceKey: 'small', name: 'Small', files: [file(1, '/B'), file(2, '/C'), file(3, '/D', 900)], excludedFileIds: [3] });
+    const columnSorts = cycleColumnSort(cycleColumnSort([], 'added'), 'size');
+    const rows = buildEntries([large, small], 'all', [], query({ columnSorts }));
+    expect(rows.map(entry => entry.size)).toEqual([500, 200]);
   });
 
   it('sorts by added date and by header column', () => {

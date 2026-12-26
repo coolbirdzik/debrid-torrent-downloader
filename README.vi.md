@@ -57,8 +57,10 @@ một mùa phim hay một loạt torrent nghĩa là phải thêm từng magnet t
   và Backspace), breadcrumb và chế độ **Tất cả file** dạng phẳng.
 - **Xem dạng danh sách hoặc lưới**, mặc định mục mới nhất lên đầu. **Ngày thêm** là lúc bạn thêm torrent vào thư viện
   trên máy. Mọi file và thư mục trong torrent dùng chung mốc này. Bấm tiêu đề cột hoặc chọn cột trong menu sắp xếp
-  để chuyển giữa mặc định → giảm dần → tăng dần → mặc định. Cột vừa chỉnh được ưu tiên trước, các cột còn lại
-  phân thứ tự khi giá trị bằng nhau. Chọn một kiểu sắp xếp có sẵn để bỏ mọi ưu tiên cột.
+  theo thứ tự ưu tiên. Chọn **Ngày thêm: mới nhất** rồi **Dung lượng** để file lớn nhất đứng đầu trong mỗi nhóm
+  được thêm cùng phút. Khi chỉ chọn **Ngày thêm**, ứng dụng dùng thời điểm chính xác. Dung lượng thư mục
+  là tổng dung lượng các file đang hiển thị. Bấm cột đang giảm dần để
+  đổi sang tăng dần, bấm tiếp để bỏ cột đó. Chọn một kiểu có sẵn để bắt đầu thứ tự sắp xếp mới.
   Bộ lọc **Nhà cung cấp** luôn có, kể cả khi thư viện trống.
 - **Tìm kiếm** trong thư mục và mọi thư mục con, bộ lọc **Chỉ video** hiện mọi video trong cây thư mục hiện tại.
 - **Thanh tiến độ import** hiện số đã xử lý và phần trăm của lượt đang chạy, kèm số đã đọc, còn chờ và lỗi trên tất

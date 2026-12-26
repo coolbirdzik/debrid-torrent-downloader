@@ -8,12 +8,17 @@ export const sortColumns = ['name', 'source', 'size', 'added', 'status'] as cons
 export type SortColumn = typeof sortColumns[number];
 export type ColumnSort = { column: SortColumn; direction: 'asc' | 'desc' };
 
-/** The last column changed leads. Clearing one leaves the other columns in priority order. */
+export function presetColumn(mode: SortMode): ColumnSort {
+  return mode === 'name' ? { column: 'name', direction: 'asc' }
+    : { column: 'added', direction: mode === 'added-desc' ? 'desc' : 'asc' };
+}
+
+/** Click order determines priority. Reversing a direction keeps the column in place. */
 export function cycleColumnSort(sorts: readonly ColumnSort[], column: SortColumn): ColumnSort[] {
   const current = sorts.find((sort) => sort.column === column);
-  const rest = sorts.filter((sort) => sort.column !== column);
-  if (current?.direction === 'asc') return rest;
-  return [{ column, direction: current ? 'asc' : 'desc' }, ...rest];
+  if (!current) return [...sorts, { column, direction: 'desc' }];
+  if (current.direction === 'asc') return sorts.filter((sort) => sort.column !== column);
+  return sorts.map((sort) => sort.column === column ? { column, direction: 'asc' } : sort);
 }
 
 /** Which service's torrents the Library shows. */
@@ -403,30 +408,31 @@ export function buildEntries(library: Draft[], source: SourceFilter, jobs: Job[]
 export function sortEntries(entries: Entry[], drafts: Draft[], query: Pick<BrowserQuery, 'sort' | 'columnSorts'>): Entry[] {
   const position = new Map(drafts.map((d, index) => [draftId(d), index]));
   const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-  // Insertion order breaks ties between torrents added in the same instant (or without a date): later entries are newer.
-  const added = (left: Entry, right: Entry) => left.addedAt - right.addedAt || (position.get(draftId(left.draft)) ?? 0) - (position.get(draftId(right.draft)) ?? 0);
-  const dateDirection = query.columnSorts.length
-    ? query.columnSorts.find((sort) => sort.column === 'added')?.direction
-    : query.sort === 'name' ? null : query.sort === 'added-desc' ? 'desc' : 'asc';
+  const sorts = query.columnSorts.length ? query.columnSorts : [presetColumn(query.sort)];
+  const dateDirection = sorts.find((sort) => sort.column === 'added')?.direction;
+  // Added displays minutes. Let subsequent columns sort all rows sharing that visible time.
+  const addedMinute = (entry: Entry) => Math.floor(entry.addedAt / 60_000);
   // Search can mix pending torrents with files. Both inherit the local Library addition time.
-  const dateFirst = query.columnSorts.length ? query.columnSorts[0].column === 'added' : query.sort !== 'name';
-  const size = (entry: Entry) => entry.kind === 'folder' ? entry.total : entry.size;
+  const dateFirst = sorts[0].column === 'added';
+  const bySize = sorts.some((sort) => sort.column === 'size');
   return entries.sort((left, right) => {
     const folders = Number(right.kind === 'folder') - Number(left.kind === 'folder');
-    if (folders && (!dateFirst || left.draft === right.draft)) return folders;
-    for (const { column, direction } of query.columnSorts) {
+    if (folders && !bySize && (!dateFirst || left.draft === right.draft)) return folders;
+    for (const { column, direction } of sorts) {
+      if (column === 'size' && left.pending !== right.pending) return left.pending ? 1 : -1;
       const value =
-        column === 'size' ? size(left) - size(right)
-        : column === 'added' ? left.addedAt - right.addedAt
+        column === 'size' ? left.size - right.size
+        : column === 'added' ? addedMinute(left) - addedMinute(right)
         : column === 'status' ? collator.compare(statusText(left), statusText(right))
         : column === 'source' ? collator.compare(providerLabel(left.draft.provider), providerLabel(right.draft.provider))
         : collator.compare(left.name, right.name);
       if (value) return direction === 'desc' ? -value : value;
     }
-    // Let secondary columns break date ties before falling back to insertion order.
+    // Preserve exact chronology for Added alone and for ties across all selected columns.
     if (dateDirection) {
-      const date = added(left, right);
-      if (date) return dateDirection === 'desc' ? -date : date;
+      const order = left.addedAt - right.addedAt ||
+        (position.get(draftId(left.draft)) ?? 0) - (position.get(draftId(right.draft)) ?? 0);
+      if (order) return dateDirection === 'desc' ? -order : order;
     }
     return collator.compare(left.name, right.name) || collator.compare(left.location, right.location);
   });

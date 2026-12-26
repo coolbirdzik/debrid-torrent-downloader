@@ -43,7 +43,7 @@
   import SortAscending from 'phosphor-svelte/lib/SortAscending';
   import SortDescending from 'phosphor-svelte/lib/SortDescending';
   import { app } from '../app.svelte';
-  import { breadcrumbs, cycleColumnSort, draftId, formatBytes, isHandled, isStatusDone, isStatusPartial, magnetOf, remoteOf, sortColumns, statusText, thumbRequest, type Entry, type SourceFilter } from '../browser';
+  import { breadcrumbs, cycleColumnSort, draftId, formatBytes, isHandled, isStatusDone, isStatusPartial, magnetOf, presetColumn, remoteOf, sortColumns, statusText, thumbRequest, type Entry, type SourceFilter } from '../browser';
   import Thumb from './Thumb.svelte';
   import { failedCloudStatus, PROVIDERS, providerLabel, type Draft, type Settings } from '../types';
   import Select from './Select.svelte';
@@ -109,7 +109,8 @@
     !!view && (view.tone === 'warn' || (view.progress !== null && !(entry.pending && view.progress <= 0)));
 
   // A torrent still being read has no file list yet: "0 files" would be wrong.
-  const sizeLabel = (entry: Entry) => (entry.pending ? '—' : entry.kind === 'folder' ? t('{0} file', entry.fileCount) : formatBytes(entry.size));
+  const sizeLabel = (entry: Entry) => entry.pending ? '—' : formatBytes(entry.size);
+  const fileCountLabel = (entry: Entry) => entry.kind === 'folder' && !entry.pending ? t('{0} file', entry.fileCount) : '';
   // Files already queued or downloaded are not New, even right after their torrent was imported.
   const newlyImported = (entry: Entry) => app.imported.has(draftId(entry.draft)) && !isHandled(entry);
   const hasImportError = (entry: Entry) => entry.pending && library.isImportError(entry.draft);
@@ -166,7 +167,7 @@
     else library.goForward();
   }
 
-  // Newest first is the default; an explicitly chosen column sort still takes precedence.
+  // Selecting a preset starts a new priority list. Further clicks add tie-breakers.
   const sorts: { value: Settings['browserSort']; label: string; short: string }[] = $derived([
     { value: 'added-desc', label: t('Ngày thêm: mới nhất'), short: t('Mới nhất') },
     { value: 'added-asc', label: t('Ngày thêm: cũ nhất'), short: t('Cũ nhất') },
@@ -183,7 +184,7 @@
 
   function chooseSort(value: Settings['browserSort']) {
     sortOpen = false;
-    library.columnSorts = [];
+    library.columnSorts = [presetColumn(value)];
     listRef?.reveal(0);
     void app.setSettings({ browserSort: value });
   }
@@ -442,7 +443,8 @@
             {@render columnButtons(true)}
             <hr />
             {#each sorts as sort (sort.value)}
-              {@const checked = sort.value === app.settings.browserSort && !primary}
+              {@const preset = presetColumn(sort.value)}
+              {@const checked = primary ? library.columnSorts.length === 1 && primary.column === preset.column && primary.direction === preset.direction : sort.value === app.settings.browserSort}
               <button class="menu-item" role="menuitemradio" aria-checked={checked} onclick={() => chooseSort(sort.value)}>
                 <span class="ic {sort.value === 'name' ? 'purple' : 'teal'}">
                   {#if sort.value === 'name'}<TextAa size={16} weight="bold" />{:else if sort.value === 'added-desc'}<SortDescending size={16} weight="bold" />{:else}<SortAscending size={16} weight="bold" />{/if}
@@ -497,7 +499,7 @@
                 {#if newlyImported(entry)}<span class="new-badge" title={t('Vừa import xong')}>{t('Mới')}</span>{/if}
               </div>
               <div class="tile-name"><b>{entry.name}</b></div>
-              <span class="caption">{sizeLabel(entry)}</span>
+              <span class="caption ell">{sizeLabel(entry)}{#if fileCountLabel(entry)} · {fileCountLabel(entry)}{/if}</span>
               {#if showsHostBar(entry, cloud)}{@render hostProgress(cloud, entry)}{/if}
               {@render localStatus(entry)}
             </div>
@@ -524,7 +526,10 @@
               <div class="source">
                 <span class="tag">{providerLabel(entry.draft.provider)}</span>
               </div>
-              <span>{sizeLabel(entry)}</span>
+              <div class="item-size">
+                <span>{sizeLabel(entry)}</span>
+                {#if fileCountLabel(entry)}<span class="caption ell">{fileCountLabel(entry)}</span>{/if}
+              </div>
               <span class="caption">{dateLabel(entry)}</span>
               <div class="type-status">
                 {@render localStatus(entry)}
@@ -684,6 +689,7 @@
   /* Source: a quiet tag, so the file-type colors stay the loudest thing in a row. */
   .tag { display: inline-block; max-width: 100%; padding: 2px 8px; border-radius: 999px; background: var(--subtle); color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .source { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+  .item-size { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-variant-numeric: tabular-nums; }
   .host-progress { display: flex; align-items: center; gap: 6px; min-width: 0; padding-right: 8px; }
   .host-progress .bar { flex: 1; min-width: 24px; }
   .host-progress .bar > span { background: var(--accent); }
