@@ -18,12 +18,37 @@ pub struct ParseResult {
     pub errors: Vec<Msg>,
 }
 
+/// Only explicit torrent links can be submitted without a manual paste. Never probe local
+/// paths or forward surrounding clipboard text (including ordinary web links) to a service.
+pub fn clipboard_sources(text: &str) -> Vec<ParsedSource> {
+    let mut seen = HashSet::new();
+    text.split_whitespace()
+        .map(|part| part.trim_matches(['"', '\'', '<', '>']))
+        .filter_map(|source| {
+            if has_prefix(source, "magnet:?") {
+                return parse_magnet(source);
+            }
+            if !has_prefix(source, "https://") && !has_prefix(source, "http://") {
+                return None;
+            }
+            let url = url::Url::parse(source).ok()?;
+            (url.path().to_ascii_lowercase().ends_with(".torrent")
+                && url.username().is_empty() && url.password().is_none()).then(|| url_source(source, url))
+        })
+        .filter(|source| seen.insert(source.key.to_lowercase()))
+        .collect()
+}
+
+fn has_prefix(text: &str, prefix: &str) -> bool {
+    text.get(..prefix.len()).is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+}
+
 pub fn parse(text: &str) -> ParseResult {
     let mut result = ParseResult::default();
     let mut keys: HashSet<String> = HashSet::new();
     for line in text.split(['\r', '\n']).map(str::trim).filter(|line| !line.is_empty()) {
         // Several magnets pasted on one line are accepted; local paths may contain spaces.
-        let tokens: Vec<String> = if line.len() >= 7 && line[..7].eq_ignore_ascii_case("magnet:") {
+        let tokens: Vec<String> = if has_prefix(line, "magnet:") {
             split_magnets(line)
         } else {
             vec![line.to_string()]
@@ -60,18 +85,12 @@ fn split_magnets(line: &str) -> Vec<String> {
 }
 
 fn parse_one(source: &str) -> Option<ParsedSource> {
-    if source.len() >= 8 && source[..8].eq_ignore_ascii_case("magnet:?") {
+    if has_prefix(source, "magnet:?") {
         return parse_magnet(source);
     }
     if let Ok(url) = url::Url::parse(source) {
         if matches!(url.scheme(), "http" | "https") {
-            let name = url
-                .path_segments()
-                .and_then(|segments| segments.last().map(|s| percent_decode_str(s).decode_utf8_lossy().to_string()))
-                .filter(|name| !name.is_empty())
-                .or_else(|| url.host_str().map(str::to_string))
-                .unwrap_or_default();
-            return Some(ParsedSource { source: source.to_string(), key: url.to_string(), name });
+            return Some(url_source(source, url));
         }
     }
     let path = Path::new(source);
@@ -84,6 +103,16 @@ fn parse_one(source: &str) -> Option<ParsedSource> {
     None
 }
 
+fn url_source(source: &str, url: url::Url) -> ParsedSource {
+    let name = url
+        .path_segments()
+        .and_then(|mut segments| segments.next_back().map(|s| percent_decode_str(s).decode_utf8_lossy().to_string()))
+        .filter(|name| !name.is_empty())
+        .or_else(|| url.host_str().map(str::to_string))
+        .unwrap_or_default();
+    ParsedSource { source: source.to_string(), key: url.to_string(), name }
+}
+
 fn parse_magnet(source: &str) -> Option<ParsedSource> {
     let query: Vec<(String, String)> = source[8..]
         .split('&')
@@ -92,7 +121,7 @@ fn parse_magnet(source: &str) -> Option<ParsedSource> {
         .collect();
     let value = query
         .iter()
-        .find(|(key, value)| key.eq_ignore_ascii_case("xt") && value.len() >= 9 && value[..9].eq_ignore_ascii_case("urn:btih:"))
+        .find(|(key, value)| key.eq_ignore_ascii_case("xt") && has_prefix(value, "urn:btih:"))
         .map(|(_, value)| value.clone())?;
     let hash = &value[9..];
     if !is_hash(hash) {
@@ -136,6 +165,19 @@ mod tests {
     use super::*;
 
     const HEX: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    #[test]
+    fn clipboard_accepts_only_torrent_links_and_deduplicates_them() {
+        let text = format!("Tải 🧲 <MAGNET:?xt=urn:btih:{HEX}&dn=One> private text\r\n\
+            magnet:?xt=urn:btih:{HEX} \"https://example.org/Two.TORRENT?key=abc\"\n\
+            https://example.org/?next=a.torrent https://user:pass@example.org/a.torrent\n\
+            https://example.org/other magnet:?xt=abcdefgh💡 magnet:?xt=urn:btih:bad");
+        let items = clipboard_sources(&text);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name, "One");
+        assert!(items[0].source.ends_with("&dn=One"));
+        assert_eq!(items[1].source, "https://example.org/Two.TORRENT?key=abc");
+    }
 
     #[test]
     fn hex_and_base32_magnets_are_deduplicated() {
@@ -188,6 +230,7 @@ mod tests {
         let file = dir.path().join("My Show.torrent");
         std::fs::write(&file, b"d4:infod4:name1:aee").unwrap();
         let result = parse(&file.to_string_lossy());
+        assert!(clipboard_sources(&file.to_string_lossy()).is_empty());
         assert_eq!(result.sources.len(), 1);
         assert_eq!(result.sources[0].name, "My Show");
     }

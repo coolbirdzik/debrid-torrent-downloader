@@ -11,7 +11,7 @@ export type Page = 'library' | 'queue' | 'remote' | 'quota' | 'settings';
 const defaults: Settings = {
   provider: 'realDebrid', language: 'en', appearance: 'system', browserView: 'list', browserSort: 'added-desc',
   outputDirectory: '', flattenFiles: true, concurrency: 3, independentCloudDownloads: true, rememberToken: true, libraryImportPaused: false, checkUpdates: true,
-  libraryProviders: [], rememberLibraryProviders: false, deleteCloudOnLibraryRemove: true, pikpakCliPath: ''
+  libraryProviders: [], rememberLibraryProviders: false, clipboardProviders: [], deleteCloudOnLibraryRemove: true, pikpakCliPath: ''
 };
 
 const cloudKey = (draft: { provider: Provider; sourceKey: string }) => `${draft.provider}|${draft.sourceKey.toLowerCase()}`;
@@ -74,6 +74,14 @@ class AppState {
 
   /** Services with a token: the ones the Library and the queue can use. */
   usableProviders = $derived(this.accounts.filter((a) => a.hasToken).map((a) => a.provider));
+  clipboardTargets = $derived.by(() => {
+    const { clipboardProviders, rememberLibraryProviders, libraryProviders, provider } = this.settings;
+    if (clipboardProviders.length) return clipboardProviders;
+    const saved = libraryProviders.filter((p) => this.usableProviders.includes(p));
+    if (rememberLibraryProviders && saved.length) return saved;
+    return [this.usableProviders.includes(provider) ? provider : this.usableProviders[0] ?? provider];
+  });
+  changingClipboard = $state(false);
   activeCount = $derived(this.jobs.filter((job) => job.state !== 'completed').length);
   completedCount = $derived(this.jobs.filter((job) => job.state === 'completed').length);
   retryable = $derived(this.jobs.filter(canRetry).length);
@@ -99,6 +107,7 @@ class AppState {
         this.jobs = this.jobs.filter((job) => !gone.has(job.id));
       }),
       on('draft', (draft) => this.upsertDraft(draft)),
+      on('clipboard-added', (count) => this.toast({ key: 'Đã thêm {0} torrent từ clipboard.', args: [String(count)] }, 'success')),
       on('marks', (marks) => this.applyMarks(marks)),
       on('inspect', (state) => (this.inspect = state)),
       on('status', (message) => (this.status = message)),
@@ -289,6 +298,17 @@ class AppState {
       this.toast(message, 'error');
       return undefined;
     }
+  }
+
+  async setClipboard(enabled: boolean) {
+    if (this.changingClipboard) return;
+    this.changingClipboard = true;
+    const clipboardProviders = enabled ? [...this.clipboardTargets] : [];
+    const saved = await this.run(() => api.updateSettings({ clipboardProviders }));
+    this.changingClipboard = false;
+    if (!saved) return;
+    this.settings = { ...this.settings, clipboardProviders: saved.clipboardProviders };
+    if (enabled && !saved.clipboardProviders.length) this.toast({ key: 'Không đọc được clipboard.', args: [] }, 'error');
   }
 
   async setSettings(patch: Partial<Settings>) {

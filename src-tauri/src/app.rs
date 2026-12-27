@@ -28,8 +28,14 @@ const ALL_PROVIDERS: [Provider; 4] = [Provider::RealDebrid, Provider::TorBox, Pr
 #[derive(Default)]
 struct Data {
     settings: Settings,
+    clipboard: Option<crate::clipboard::Stop>,
     library: Vec<Draft>,
     remote_refs: Vec<RemoteRef>,
+}
+
+enum ImportTarget {
+    Manual(Vec<Provider>),
+    Clipboard,
 }
 
 /// Shared with the queue callbacks, which are created before the `App` itself.
@@ -124,6 +130,7 @@ pub struct SettingsPatch {
     pub check_updates: Option<bool>,
     pub library_providers: Option<Vec<Provider>>,
     pub remember_library_providers: Option<bool>,
+    pub clipboard_providers: Option<Vec<Provider>>,
     pub delete_cloud_on_library_remove: Option<bool>,
     pub pikpak_cli_path: Option<String>,
 }
@@ -291,7 +298,7 @@ impl App {
         let app = Arc::new(App {
             handle,
             store,
-            data: Mutex::new(Data { settings: data.settings, library: data.library, remote_refs: data.remote_torrents }),
+            data: Mutex::new(Data { settings: data.settings, clipboard: None, library: data.library, remote_refs: data.remote_torrents }),
             queue,
             notifier: notifier.clone(),
             tokens: Mutex::new(HashMap::new()),
@@ -316,6 +323,12 @@ impl App {
                 app.save_now();
             }
         }));
+        {
+            let mut data = app.data.lock().unwrap();
+            if !data.settings.clipboard_providers.is_empty() && !app.start_clipboard(&mut data) {
+                *app.warning.lock().unwrap() = Some(Msg::plain("Không đọc được clipboard."));
+            }
+        }
         app
     }
 
@@ -496,10 +509,18 @@ impl App {
         }
     }
 
-    pub fn update_settings(&self, patch: SettingsPatch) -> Settings {
+    pub fn update_settings(self: &Arc<Self>, patch: SettingsPatch) -> Settings {
         let cli_changed = patch.pikpak_cli_path.is_some();
         let (settings, forget_tokens) = {
             let mut data = self.data.lock().unwrap();
+            if let Some(providers) = patch.clipboard_providers {
+                data.settings.clipboard_providers = providers;
+                if data.settings.clipboard_providers.is_empty() {
+                    data.clipboard = None;
+                } else if data.clipboard.is_none() {
+                    self.start_clipboard(&mut data);
+                }
+            }
             let s = &mut data.settings;
             let remembered = s.remember_token;
             if let Some(v) = patch.provider { s.provider = v }
@@ -667,57 +688,80 @@ impl App {
 
     // ---- library -----------------------------------------------------------------------------------------------
 
+    fn start_clipboard(self: &Arc<Self>, data: &mut Data) -> bool {
+        let weak = Arc::downgrade(self);
+        data.clipboard = crate::clipboard::start(move |sources| {
+            let Some(app) = weak.upgrade() else { return };
+            let result = app.add_sources(parser::ParseResult { sources, errors: vec![] }, ImportTarget::Clipboard);
+            if result.added > 0 {
+                app.emit("clipboard-added", result.added);
+            }
+        });
+        if data.clipboard.is_none() {
+            data.settings.clipboard_providers.clear();
+            return false;
+        }
+        true
+    }
+
     /// Add every source to each chosen service. A torrent counts as a duplicate only when every chosen service
     /// already has it.
     pub fn library_add(self: &Arc<Self>, text: &str, providers: Vec<Provider>) -> AddResult {
-        let parsed = parser::parse(text);
-        let mut chosen: Vec<Provider> = Vec::new();
-        for provider in providers {
-            if !chosen.contains(&provider) {
-                chosen.push(provider);
-            }
-        }
-        if chosen.is_empty() {
-            chosen.push(self.provider());
-        }
-        let (mut added, mut duplicates) = (0, 0);
-        let mut fresh: Vec<Draft> = Vec::new();
-        {
-            let mut data = self.data.lock().unwrap();
-            data.settings.library_import_paused = false;
-            let now = Utc::now();
-            for source in parsed.sources {
-                let mut known = true;
-                for &provider in &chosen {
-                    if let Some(existing) = data.library.iter_mut().find(|d| d.provider == provider && same_key(&d.source_key, &source.key)) {
-                        // A torrent removed from view stays stored; adding it again brings it back instead of
-                        // reporting a duplicate of something the Library no longer shows.
-                        let removed = existing.is_hidden || (!existing.files.is_empty() && existing.files.iter().all(|f| existing.excluded_file_ids.contains(&f.id)));
-                        if !removed {
-                            continue;
-                        }
-                        existing.is_hidden = false;
-                        existing.excluded_file_ids.clear();
-                        existing.added_at = Some(now);
-                        known = false;
-                        fresh.push(existing.clone());
-                        continue;
-                    }
-                    known = false;
-                    let draft = Draft { added_at: Some(now), provider, source: source.source.clone(), source_key: source.key.clone(), name: source.name.clone(), ..Default::default() };
-                    data.library.push(draft.clone());
-                    fresh.push(draft);
-                }
-                if known { duplicates += 1 } else { added += 1 }
-            }
-        }
+        self.add_sources(parser::parse(text), ImportTarget::Manual(providers))
+    }
+
+    fn add_sources(self: &Arc<Self>, parsed: parser::ParseResult, target: ImportTarget) -> AddResult {
+        let manual = matches!(target, ImportTarget::Manual(_));
+        let (result, fresh) = Self::insert_sources(&mut self.data.lock().unwrap(), parsed, target);
         for draft in fresh {
             self.emit("draft", draft);
         }
-        self.notifier.marks_stale.store(true, Ordering::SeqCst);
-        self.mark_dirty();
-        self.clone().start_inspection();
-        AddResult { added, duplicates, errors: parsed.errors }
+        if manual || result.added > 0 {
+            self.notifier.marks_stale.store(true, Ordering::SeqCst);
+            self.mark_dirty();
+            self.clone().start_inspection();
+        }
+        result
+    }
+
+    fn insert_sources(data: &mut Data, parsed: parser::ParseResult, target: ImportTarget) -> (AddResult, Vec<Draft>) {
+        let automatic = matches!(target, ImportTarget::Clipboard);
+        let (mut added, mut duplicates) = (0, 0);
+        let mut fresh: Vec<Draft> = Vec::new();
+        let chosen = match target {
+            ImportTarget::Manual(mut providers) => {
+                data.settings.library_import_paused = false;
+                if providers.is_empty() { providers.push(data.settings.provider); }
+                providers
+            }
+            // Read under the insertion lock so a disabled watcher cannot add a late result.
+            ImportTarget::Clipboard => data.settings.clipboard_providers.clone(),
+        };
+        let now = Utc::now();
+        for source in parsed.sources {
+            let mut known = true;
+            for &provider in &chosen {
+                if let Some(existing) = data.library.iter_mut().find(|d| d.provider == provider && same_key(&d.source_key, &source.key)) {
+                    // Only a manual add may bring back a torrent removed from view.
+                    let removed = existing.is_hidden || (!existing.files.is_empty() && existing.files.iter().all(|f| existing.excluded_file_ids.contains(&f.id)));
+                    if automatic || !removed {
+                        continue;
+                    }
+                    existing.is_hidden = false;
+                    existing.excluded_file_ids.clear();
+                    existing.added_at = Some(now);
+                    known = false;
+                    fresh.push(existing.clone());
+                    continue;
+                }
+                known = false;
+                let draft = Draft { added_at: Some(now), provider, source: source.source.clone(), source_key: source.key.clone(), name: source.name.clone(), ..Default::default() };
+                data.library.push(draft.clone());
+                fresh.push(draft);
+            }
+            if known { duplicates += 1 } else { added += 1 }
+        }
+        (AddResult { added, duplicates, errors: parsed.errors }, fresh)
     }
 
     pub fn library_update(&self, patches: Vec<LibraryPatch>) {
@@ -1829,6 +1873,30 @@ fn _search_is_used_by_the_ui(_: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_respects_targets_pause_duplicates_and_hidden_rows() {
+        let mut data = Data::default();
+        data.settings.library_import_paused = true;
+        let source = || parser::parse("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567");
+        let copy = |data: &mut Data| App::insert_sources(data, source(), ImportTarget::Clipboard);
+        assert!(copy(&mut data).1.is_empty(), "disabled by default");
+        data.settings.clipboard_providers = vec![Provider::TorBox, Provider::AllDebrid];
+        let (result, fresh) = copy(&mut data);
+        assert_eq!(result.added, 1);
+        assert_eq!(fresh.iter().map(|d| d.provider).collect::<Vec<_>>(), data.settings.clipboard_providers);
+        data.library[0].is_hidden = true;
+        let (result, fresh) = copy(&mut data);
+        assert_eq!(result.duplicates, 1);
+        assert!(fresh.is_empty());
+        assert!(data.library[0].is_hidden);
+        assert!(data.settings.library_import_paused);
+
+        let (_, restored) = App::insert_sources(&mut data, source(), ImportTarget::Manual(vec![Provider::TorBox]));
+        assert_eq!(restored.len(), 1);
+        assert!(!data.library[0].is_hidden);
+        assert!(!data.settings.library_import_paused);
+    }
 
     #[test]
     fn import_failure_keeps_the_stage_and_response_code() {

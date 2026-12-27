@@ -47,6 +47,9 @@ unrestricting every link and feeding the links to a download manager. DebridDock
 - Use **Real-Debrid, TorBox and AllDebrid together**, with one saved token per service.
 - Add **magnet links**, **`.torrent` URLs** or **local `.torrent` files** (paste a list, or drag and drop files onto
   the window). With several services connected, choose **one, some or all** for each import, or remember your choice.
+- Enable **Auto-add from clipboard** in the Library to import newly copied magnet links and `.torrent` URLs
+  while DebridDock is running, even when minimized. This is off by default. The services shown next to the
+  checkbox stay fixed until you turn it off and on again. This does not queue local downloads.
 - Duplicates are detected per service. When the same torrent file is available through several services, queue
   actions avoid downloading that file twice and prefer the cloud copy that is furthest along. A file whose job failed
   or was stopped on one service (for example TorBox) can still be queued from another service and downloads right
@@ -58,10 +61,14 @@ unrestricting every link and feeding the links to a download manager. DebridDock
   and Backspace work too), breadcrumbs and an **All files** flat view.
 - **List or grid view** shows the newest additions first by default. **Added** records when you added the torrent
   to your local Library. Its files and folders share that time. Click a column header or choose a column in the sort menu
-  in priority order. Choose **Added: newest first**, then **Size** to put the largest files first within each
-  displayed minute. **Added** alone uses the exact time. Folder size sums the visible files.
-  Click a descending column to reverse it, then click again
-  to remove it. Choosing a preset starts a new sort order.
+  in priority order. Folder size sums the visible files. Click a descending column to reverse it, then click
+  again to remove it.
+- **Group** toggles grouping without changing your filters, selection or column sorts. Open the arrow beside it
+  to choose **File name** (first letter, digits or symbols), **Source**, **Size**, **Added** (local calendar day)
+  or **Status**. Set the group order separately. Group headings show the current count and total size in both views.
+  The app remembers grouping on this device. **No grouping** returns to a single sorted list.
+  For large files first, group by **Size** descending and sort by **Added** descending. The initial cutoff is
+  1 GB, inclusive. Enter another value and unit and click **Apply** to change it.
   The **Provider** filter is always available, including in an empty library.
 - **Search** across folders and subfolders, and a **Videos only** filter that surfaces every video in the current
   folder tree.

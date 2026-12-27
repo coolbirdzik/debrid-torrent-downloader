@@ -4,6 +4,7 @@ import { app } from './app.svelte';
 import { confirmAction } from './confirm.svelte';
 import { askDestination } from './destination.svelte';
 import { activeDrafts, buildEntries, downloadedRemoval, draftId, isStatusDone, planQueue, remainingCount, remainingRequests, removalPatches, requestFileCount, statusText, visibleFiles, type Entry, type ColumnSort, type Location, type QueueRequest, type Rank, type SourceFilter } from './browser';
+import { groupEntries, loadGrouping, saveGrouping, type Grouping } from './grouping';
 import { chooseProviders } from './providers.svelte';
 import { failedCloudStatus, PROVIDERS, type Draft, type Job, type LibraryPatch, type Provider } from './types';
 import { emptySelection, selectAll, selectItem, selectionKey } from './selection';
@@ -33,6 +34,7 @@ class LibraryState {
   search = $state('');
   videosOnly = $state(false);
   columnSorts = $state.raw<ColumnSort[]>([]);
+  grouping = $state.raw<Grouping>(loadGrouping());
   selection = $state.raw(emptySelection());
   selected = $derived(this.selection.selected);
   undoStack = $state.raw<LibraryPatch[][]>([]);
@@ -56,14 +58,23 @@ class LibraryState {
     });
   });
 
-  entries = $derived.by(() => {
+  private entryStatus = (entry: Entry) => entry.pending
+    ? this.isImportError(entry.draft) ? 'import-error' : 'pending'
+    : statusText(entry);
+
+  private display = $derived.by(() => {
     const status = this.status;
-    if (status === 'all') return this.browserEntries;
-    if (status === 'pending' || status === 'import-error') {
-      return this.browserEntries.filter(entry => entry.pending && this.isImportError(entry.draft) === (status === 'import-error'));
-    }
-    return this.browserEntries.filter(entry => !entry.pending && statusText(entry) === status);
+    const filtered = status === 'all' ? this.browserEntries : this.browserEntries.filter(entry => this.entryStatus(entry) === status);
+    return groupEntries(filtered, this.grouping, this.entryStatus);
   });
+
+  entries = $derived(this.display.entries);
+  groups = $derived(this.display.groups);
+
+  setGrouping(patch: Partial<Grouping>) {
+    this.grouping = { ...this.grouping, ...patch };
+    saveGrouping(this.grouping);
+  }
 
   selectedEntries = $derived(this.entries.filter((entry) => this.selected.has(entry.key)));
   drafts = $derived(activeDrafts(app.library, this.source));
@@ -241,6 +252,21 @@ class LibraryState {
 
   showAll() {
     this.navigate({ draft: this.location.draft, path: this.location.path, flat: true });
+  }
+
+  showAllSorted(mode: 'size' | 'time' | 'day') {
+    if (this.location.draft || !this.location.flat) {
+      const { videosOnly, rawSearch } = this;
+      this.navigate({ ...HOME, flat: true });
+      this.videosOnly = videosOnly;
+      this.setSearch(rawSearch);
+    }
+    const added: ColumnSort = { column: 'added', direction: 'desc' };
+    const size: ColumnSort = { column: 'size', direction: 'desc' };
+    this.columnSorts = mode === 'day' ? [size, added] : [added, size];
+    this.setGrouping(mode === 'time' ? { enabled: false } : {
+      enabled: true, field: mode === 'day' ? 'added' : 'size', direction: 'desc'
+    });
   }
 
   open(entry: Entry) {

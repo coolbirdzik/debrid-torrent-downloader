@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { activeDrafts, breadcrumbs, buildEntries, cycleColumnSort, sortColumns, draftId, filterFiles, formatBytes, isDraftHandled, isHandled, isStatusDone, isStatusPartial, planQueue, queueRequests, queuedFileCount, queuedLookup, remainingCount, remainingRequests, removalPatches, downloadedRemoval, type BrowserQuery } from './browser';
+import { defaultGrouping, groupEntries } from './grouping';
 import type { Draft, Job } from './types';
 
 const file = (id: number, path: string, bytes = 100) => ({ id, path, bytes, selected: 1 });
@@ -108,21 +109,72 @@ describe('browser entries', () => {
     expect(order(cycleColumnSort(cycleColumnSort(bySize, 'added'), 'added'))[0]).toBe('Huge.mkv');
   });
 
-  it('uses the displayed minute before Size, keeping the exact time for Added alone and final ties', () => {
-    const latest = draft({ sourceKey: 'latest', addedAt: '2026-12-26T19:42:11.271+07:00',
-      files: [file(1, '/Large.mkv', 7200), file(2, '/Small.mkv', 13)] });
-    const sameMinute = draft({ sourceKey: 'same', addedAt: '2026-12-26T19:42:00.956+07:00',
-      files: [file(1, '/Medium.mkv', 4500), file(2, '/Equal.mkv', 13)] });
-    const earlier = draft({ sourceKey: 'earlier', addedAt: '2026-12-26T19:41:59.999+07:00',
-      files: [file(1, '/Huge.mkv', 11000)] });
-    const order = (columnSorts: BrowserQuery['columnSorts']) =>
-      buildEntries([latest, sameMinute, earlier], 'all', [], query({ videosOnly: true, columnSorts })).map(entry => entry.name);
-    const added = cycleColumnSort([], 'added');
-    const both = cycleColumnSort(added, 'size');
-    expect(order(added)).toEqual(['Large.mkv', 'Small.mkv', 'Equal.mkv', 'Medium.mkv', 'Huge.mkv']);
-    expect(order(both)).toEqual(['Large.mkv', 'Medium.mkv', 'Small.mkv', 'Equal.mkv', 'Huge.mkv']);
-    expect(order(cycleColumnSort(both, 'added'))).toEqual(['Huge.mkv', 'Large.mkv', 'Medium.mkv', 'Equal.mkv', 'Small.mkv']);
+  it('sorts Added then Size by exact time, using bytes only for identical timestamps', () => {
+    const sample = (time: string, size: number) => draft({
+      sourceKey: time, addedAt: '2026-12-27T' + time, files: [file(1, '/Clip.mkv', 14), file(2, '/Main.mkv', size)]
+    });
+    const drafts = [sample('00:43:00', 8518), sample('22:53:00', 7006), sample('22:54:00', 9004),
+      sample('23:01:10.010', 26070), sample('23:01:10.009', 31000), sample('23:59:59', 32000)];
+    drafts[5].addedAt = '2026-12-26T23:59:59';
+    const columnSorts = cycleColumnSort(cycleColumnSort([], 'added'), 'size');
+    const entries = buildEntries(drafts, 'all', [], query({ videosOnly: true, columnSorts }));
+    expect(entries.map(entry => entry.size)).toEqual([26070, 14, 31000, 14, 9004, 14, 7006, 14, 8518, 14, 32000, 14]);
+    const { groups } = groupEntries(entries, { ...defaultGrouping, enabled: true, field: 'added' });
+    expect(groups.map(group => [group.start, group.count])).toEqual([[0, 10], [10, 2]]);
   });
+
+  it('keeps large files together and sorts each size group by the local addition time', () => {
+    const mb = 1024 ** 2;
+    const sample = (time: string, size: number) => draft({
+      sourceKey: time, addedAt: '2026-12-27T' + time + ':00',
+      files: [file(1, '/Small.mkv', 13 * mb), file(2, '/Main.mkv', size * mb), file(3, '/Clip.mkv', 14 * mb)]
+    });
+    const drafts = [sample('00:43', 8518), sample('22:53', 7006), sample('22:54', 9004), sample('23:01', 26070)];
+    const columnSorts = cycleColumnSort(cycleColumnSort([], 'added'), 'size');
+    for (const mode of [{ videosOnly: true }, { location: { draft: null, path: '', flat: true } }, { search: '.mkv' }]) {
+      const sorted = buildEntries(drafts, 'all', [], query({ ...mode, columnSorts }));
+      const { entries, groups } = groupEntries(sorted, { ...defaultGrouping, enabled: true });
+      expect(entries.map(entry => entry.size / mb)).toEqual([26070, 9004, 7006, 8518, 14, 13, 14, 13, 14, 13, 14, 13]);
+      expect(entries.slice(4).map(entry => entry.draft.sourceKey)).toEqual(['23:01', '23:01', '22:54', '22:54', '22:53', '22:53', '00:43', '00:43']);
+      expect(groups.map(group => [group.start, group.count])).toEqual([[0, 4], [4, 8]]);
+      expect(groupEntries(sorted, defaultGrouping)).toEqual({ entries: sorted, groups: [] });
+    }
+  });
+
+  it('separates the group direction and custom boundary from column sorts, with unknown sizes last', () => {
+    const drafts = [499, 500, 900, 0].map((bytes, index) =>
+      draft({ sourceKey: String(index), addedAt: new Date(2026, 11, 27, index).toISOString(), files: bytes ? [file(1, '/A.mkv', bytes)] : [] }));
+    const sorted = buildEntries(drafts, 'all', [], query({ sort: 'added-asc' }));
+    const options = { ...defaultGrouping, enabled: true, threshold: 500 };
+    const descending = groupEntries(sorted, options);
+    expect(descending.groups.map(group => [group.key, group.count, group.size])).toEqual([[1, 2, 1400], [0, 1, 499], [null, 1, 0]]);
+    expect(descending.entries.map(e => e.size)).toEqual([500, 900, 499, 0]);
+    expect(groupEntries(sorted, { ...options, direction: 'asc' }).entries.map(e => e.size)).toEqual([499, 500, 900, 0]);
+    const columnSorts = cycleColumnSort(cycleColumnSort([], 'size'), 'added');
+    expect(buildEntries(drafts, 'all', [], query({ columnSorts })).map(e => e.size)).toEqual([900, 500, 499, 0]);
+  });
+
+  it('groups by local calendar day across midnight without changing order within each day', () => {
+    const sample = (day: number, hour: number, bytes: number) => draft({ sourceKey: String(bytes),
+      addedAt: new Date(2026, 11, day, hour).toISOString(), files: [file(1, '/Main.mkv', bytes)] });
+    const drafts = [sample(27, 22, 7006), sample(27, 0, 8518), sample(26, 23, 11000)];
+    const sorted = buildEntries(drafts, 'all', [], query({ columnSorts: cycleColumnSort([], 'size') }));
+    const options = { ...defaultGrouping, field: 'added' as const, enabled: true };
+    expect(groupEntries(sorted, options).entries.map(e => e.size)).toEqual([8518, 7006, 11000]);
+    expect(groupEntries(sorted, { ...options, direction: 'asc' }).entries.map(e => e.size)).toEqual([11000, 8518, 7006]);
+  });
+
+  it('creates only nonempty groups, combining initials and separating providers and states', () => {
+    const a = draft({ files: [file(1, '/Apple'), file(2, '/banana'), file(3, '/another')], downloadedFileIds: [2] });
+    const b = draft({ provider: 'torBox', files: [file(1, '/24'), file(2, '/4K')] });
+    const sorted = buildEntries([a, b], 'all', [], query({ location: { draft: null, path: '', flat: true } }));
+    const options = { ...defaultGrouping, enabled: true, direction: 'asc' as const };
+    const names = groupEntries(sorted, { ...options, field: 'name' });
+    expect(names.groups.map(g => [g.key, g.count])).toEqual([['0–9', 2], ['A', 2], ['B', 1]]);
+    expect(groupEntries(sorted, { ...options, field: 'source' }).groups.map(g => g.count)).toEqual([3, 2]);
+    expect(groupEntries(sorted, { ...options, field: 'status' }).groups.map(g => g.count)).toEqual([1, 4]);
+  });
+
 
   it('sorts folders by the total size of visible files', () => {
     const large = draft({ sourceKey: 'large', name: 'Large', files: [file(1, '/A', 500)] });

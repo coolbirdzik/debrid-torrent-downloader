@@ -47,6 +47,9 @@ một mùa phim hay một loạt torrent nghĩa là phải thêm từng magnet t
 - Dùng **Real-Debrid, TorBox và AllDebrid cùng lúc**, mỗi dịch vụ giữ một token riêng.
 - Thêm **link magnet**, **URL `.torrent`** hoặc **file `.torrent` trên máy** (dán cả danh sách, hoặc kéo thả file vào
   cửa sổ). Khi kết nối nhiều dịch vụ, chọn **một, vài hoặc tất cả** cho mỗi lần import, hoặc nhớ lựa chọn để dùng lại.
+- Bật **Tự thêm từ clipboard** trong Thư viện để tự nhập link magnet và URL `.torrent` vừa sao chép khi
+  DebridDock đang chạy, kể cả lúc thu nhỏ. Tùy chọn này mặc định tắt. Các dịch vụ hiện cạnh ô chọn được
+  giữ nguyên cho đến khi bạn tắt rồi bật lại. App không tự đưa file vào hàng đợi tải về máy.
 - Phát hiện torrent trùng theo từng dịch vụ. Khi cùng một file của torrent có trên nhiều dịch vụ, thao tác thêm vào
   hàng đợi tránh tải trùng file và ưu tiên bản cloud đã tải được nhiều hơn. File đang lỗi hoặc đã dừng trên một dịch
   vụ (ví dụ TorBox) vẫn thêm được vào hàng đợi từ dịch vụ khác và tải ngay; file đã tải xong thì không.
@@ -57,10 +60,14 @@ một mùa phim hay một loạt torrent nghĩa là phải thêm từng magnet t
   và Backspace), breadcrumb và chế độ **Tất cả file** dạng phẳng.
 - **Xem dạng danh sách hoặc lưới**, mặc định mục mới nhất lên đầu. **Ngày thêm** là lúc bạn thêm torrent vào thư viện
   trên máy. Mọi file và thư mục trong torrent dùng chung mốc này. Bấm tiêu đề cột hoặc chọn cột trong menu sắp xếp
-  theo thứ tự ưu tiên. Chọn **Ngày thêm: mới nhất** rồi **Dung lượng** để file lớn nhất đứng đầu trong mỗi nhóm
-  được thêm cùng phút. Khi chỉ chọn **Ngày thêm**, ứng dụng dùng thời điểm chính xác. Dung lượng thư mục
-  là tổng dung lượng các file đang hiển thị. Bấm cột đang giảm dần để
-  đổi sang tăng dần, bấm tiếp để bỏ cột đó. Chọn một kiểu có sẵn để bắt đầu thứ tự sắp xếp mới.
+  theo thứ tự ưu tiên. Dung lượng thư mục là tổng dung lượng các file đang hiển thị. Bấm cột đang giảm dần
+  để đổi sang tăng dần, bấm tiếp để bỏ cột đó.
+- Nút **Gom nhóm** bật hoặc tắt nhóm và giữ nguyên bộ lọc, các mục đã chọn cùng thứ tự sắp xếp. Bấm mũi tên
+  bên cạnh để nhóm theo **Tên file** (chữ cái đầu, chữ số hoặc ký hiệu), **Nguồn**, **Dung lượng**, **Ngày thêm**
+  (theo ngày trên máy) hoặc **Trạng thái**. Có thể đảo chiều các nhóm riêng. Tiêu đề nhóm hiện số mục và tổng
+  dung lượng trong cả danh sách và lưới. Ứng dụng nhớ lựa chọn trên máy. Chọn **Không gom nhóm** để xem danh sách phẳng.
+  Muốn file lớn lên đầu và file mới nhất đứng trước trong mỗi nhóm, gom theo **Dung lượng** giảm dần rồi sắp xếp
+  theo **Ngày thêm** giảm dần. Nhóm lớn mặc định gồm file từ 1 GB trở lên. Để đổi mốc, nhập số, chọn đơn vị và bấm **Áp dụng**.
   Bộ lọc **Nhà cung cấp** luôn có, kể cả khi thư viện trống.
 - **Tìm kiếm** trong thư mục và mọi thư mục con, bộ lọc **Chỉ video** hiện mọi video trong cây thư mục hiện tại.
 - **Thanh tiến độ import** hiện số đã xử lý và phần trăm của lượt đang chạy, kèm số đã đọc, còn chờ và lỗi trên tất

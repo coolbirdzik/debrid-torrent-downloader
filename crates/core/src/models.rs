@@ -415,6 +415,8 @@ pub struct Settings {
     pub library_providers: Vec<Provider>,
     /// Reuse `library_providers` without asking when torrents are added to the Library.
     pub remember_library_providers: bool,
+    /// Fixed destinations for automatic imports. An empty list disables clipboard access.
+    pub clipboard_providers: Vec<Provider>,
     /// The PikPak CLI executable; empty looks for it on PATH and in the installer's folders.
     pub pikpak_cli_path: String,
 }
@@ -437,6 +439,7 @@ impl Default for Settings {
             check_updates: true,
             library_providers: Vec::new(),
             remember_library_providers: false,
+            clipboard_providers: Vec::new(),
             pikpak_cli_path: String::new(),
         }
     }

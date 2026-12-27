@@ -29,6 +29,7 @@
   import VideoPlayer from './VideoPlayer.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
   import { copyText } from '../clipboard';
+  import ClipboardImport from './ClipboardImport.svelte';
   import ListBullets from 'phosphor-svelte/lib/ListBullets';
   import SquaresFour from 'phosphor-svelte/lib/SquaresFour';
   import ArrowsDownUp from 'phosphor-svelte/lib/ArrowsDownUp';
@@ -44,6 +45,8 @@
   import SortDescending from 'phosphor-svelte/lib/SortDescending';
   import { app } from '../app.svelte';
   import { breadcrumbs, cycleColumnSort, draftId, formatBytes, isHandled, isStatusDone, isStatusPartial, magnetOf, presetColumn, remoteOf, sortColumns, statusText, thumbRequest, type Entry, type SourceFilter } from '../browser';
+  import GroupControl from './GroupControl.svelte';
+  import type { GroupKey } from '../grouping';
   import Thumb from './Thumb.svelte';
   import { failedCloudStatus, PROVIDERS, providerLabel, type Draft, type Settings } from '../types';
   import Select from './Select.svelte';
@@ -58,6 +61,17 @@
 
   const crumbs = $derived(breadcrumbs(library.location, library.drafts));
   const grid = $derived(app.settings.browserView === 'grid');
+  const dayFormat = $derived(new Intl.DateTimeFormat(languageTag(app.settings.language), { dateStyle: 'long' }));
+  const thresholdLabel = $derived(formatBytes(library.grouping.threshold));
+  function groupLabel(key: GroupKey): string {
+    if (key === null) return library.grouping.field === 'size' ? t('Chờ đọc') : '—';
+    switch (library.grouping.field) {
+      case 'size': return key === 1 ? t('File lớn (≥ {0})', thresholdLabel) : t('File nhỏ (< {0})', thresholdLabel);
+      case 'added': return dayFormat.format(Number(key));
+      case 'status': return statusOptions.find(option => option.value === key)?.label ?? String(key);
+      default: return String(key);
+    }
+  }
   const sources = $derived(countSources(library.input));
   // Inspection passes restart on retry, so measure the torrents whose metadata is already available.
   const importPercent = $derived(library.importSummary.total > 0 ? library.importSummary.ready / library.importSummary.total * 100 : 0);
@@ -66,7 +80,7 @@
     : app.settings.libraryImportPaused ? t('Import đã tạm dừng')
     : library.importSummary.needsAccount === library.importSummary.pending ? t('Chờ kết nối tài khoản để import')
     : library.importSummary.errors > 0 ? t('Chờ thử lại import') : t('Đang chờ import'));
-  let listRef: { reveal: (index: number) => void; columns: () => number } | undefined = $state();
+  let listRef: { reveal: (index: number) => void; verticalStep: (index: number, down: boolean) => number } | undefined = $state();
   const sourceOptions = $derived<{ value: SourceFilter; label: string }[]>([
     { value: 'all', label: t('Tất cả nguồn') },
     ...PROVIDERS.map((provider) => ({ value: provider.id as SourceFilter, label: provider.label }))
@@ -139,7 +153,10 @@
 
   function keydown(event: KeyboardEvent) {
     if (selectionControl(event)) return;
-    const selection = library.keydown(event, listRef?.columns() ?? 1);
+    const vertical = event.key === 'ArrowDown' || event.key === 'ArrowUp';
+    const focus = vertical && grid ? library.entries.findIndex(entry => entry.key === library.selection.focus) : -1;
+    const step = grid && vertical ? listRef?.verticalStep(focus, event.key === 'ArrowDown') ?? 1 : 1;
+    const selection = library.keydown(event, step);
     if (selection) {
       event.preventDefault();
       if (selection.index !== undefined) {
@@ -174,6 +191,11 @@
     { value: 'name', label: t('Theo tên'), short: t('Tên') }
   ]);
   const currentSort = $derived(sorts.find((s) => s.value === app.settings.browserSort) ?? sorts[0]);
+  const filePresets = $derived([
+    { mode: 'size', label: t('File lớn (≥ {0}) trước, mới nhất trong mỗi nhóm', thresholdLabel) },
+    { mode: 'time', label: t('Tất cả file · Giờ thêm mới nhất, rồi dung lượng') },
+    { mode: 'day', label: t('Tất cả file · Ngày mới nhất, file lớn nhất trước') }
+  ] as const);
   const columnLabels = $derived({ name: t('Tên file'), source: t('Nguồn'), size: t('Dung lượng'), added: t('Ngày thêm'), status: t('Trạng thái') });
   const modes = $derived({ default: t('Mặc định'), desc: t('Giảm dần'), asc: t('Tăng dần') });
   const primary = $derived(library.columnSorts[0]);
@@ -289,6 +311,14 @@
 
 <svelte:window onmousedown={mouseNav} onmouseup={mouseNav} onkeydown={browserKeys} onpointerdown={closeSortOutside} />
 
+{#snippet groupHeading(index: number)}
+  {@const group = library.groups[index]}
+  <div class="group-heading" role="presentation">
+    <b>{groupLabel(group.key)}</b>
+    <span>{t('{0} mục', group.count)} · {formatBytes(group.size)}</span>
+  </div>
+{/snippet}
+
 {#snippet columnButtons(inMenu: boolean)}
   {#each sortColumns as column (column)}
     {@const label = columnLabels[column]}
@@ -379,7 +409,10 @@
   </header>
 
   <div class="add card">
-    <b class="label">{t('Thêm torrent')}</b>
+    <div class="label">
+      <b>{t('Thêm torrent')}</b>
+      <ClipboardImport />
+    </div>
     <div class="add-grid">
       <div class="input">
         <textarea rows="3" bind:value={library.input} placeholder={t('magnet:?xt=urn:btih:…\nHoặc kéo thả các file .torrent vào cửa sổ')} aria-label={t('Danh sách torrent')} spellcheck="false"></textarea>
@@ -427,6 +460,7 @@
       <button class="btn outline" disabled={library.refreshing || library.clearing} onclick={() => library.refresh()} title={t('Làm mới thư viện (F5)')} aria-busy={library.refreshing}>
         <span class="ic blue"><ArrowsClockwise size={16} weight="bold" class={library.refreshing ? 'spin' : ''} /></span>{t(library.refreshing ? 'Đang làm mới…' : 'Làm mới')}
       </button>
+      <GroupControl labels={columnLabels} height={browserHeight} onchange={() => listRef?.reveal(0)} />
       <div class="sort" bind:this={sortBox}>
         <button class="btn outline sort-btn" onclick={() => (sortOpen = !sortOpen)} aria-haspopup="menu" aria-expanded={sortOpen} aria-label={t('Sắp xếp thư viện') + ' · ' + sortSummary} title={t('Sắp xếp: {0}', sortSummary)}>
           <span class="ic blue">
@@ -442,6 +476,21 @@
           <div class="menu card menu-glass" style:max-height="{browserHeight - 64}px" role="menu" aria-label={t('Sắp xếp thư viện')}>
             {@render columnButtons(true)}
             <hr />
+            {#each filePresets as preset (preset.mode)}
+              {@const checked = library.location.flat && library.columnSorts.length === 2 && library.columnSorts.every(s => s.direction === 'desc') &&
+                (preset.mode === 'time' ? !library.grouping.enabled && primary.column === 'added' :
+                  library.grouping.enabled && library.grouping.direction === 'desc' &&
+                  (preset.mode === 'day' ? library.grouping.field === 'added' && primary.column === 'size' : library.grouping.field === 'size' && primary.column === 'added'))}
+              <button class="menu-item" role="menuitemradio" aria-checked={checked} onclick={() => {
+                sortOpen = false;
+                library.showAllSorted(preset.mode);
+                listRef?.reveal(0);
+              }}>
+                <span class="ic teal"><SortDescending size={16} weight="bold" /></span>
+                <span class="grow">{preset.label}</span>
+                {#if checked}<Check size={14} weight="bold" />{/if}
+              </button>
+            {/each}
             {#each sorts as sort (sort.value)}
               {@const preset = presetColumn(sort.value)}
               {@const checked = primary ? library.columnSorts.length === 1 && primary.column === preset.column && primary.direction === preset.direction : sort.value === app.settings.browserSort}
@@ -486,7 +535,7 @@
           {:else}{t('Không tìm thấy file. Thử từ khóa khác hoặc bỏ lọc.')}{/if}
         </p>
       {:else if grid}
-        <VirtualList bind:this={listRef} items={library.entries} rowHeight={206} tileWidth={160} key={(e) => e.key} onkeydown={keydown} label={t('Lưới file trong torrent')}>
+        <VirtualList bind:this={listRef} items={library.entries} groups={library.groups} heading={groupHeading} rowHeight={206} tileWidth={160} key={(e) => e.key} onkeydown={keydown} label={t('Lưới file trong torrent')}>
           {#snippet row(entry: Entry)}
             {@const cloud = library.cloudView(entry.draft, entry.file?.id)}
             <div class="tile" class:on={library.selected.has(entry.key)} role="option" aria-selected={library.selected.has(entry.key)} tabindex="-1" title={gridTitle(entry)}
@@ -506,7 +555,7 @@
           {/snippet}
         </VirtualList>
       {:else}
-        <VirtualList bind:this={listRef} items={library.entries} rowHeight={52} key={(e) => e.key} onkeydown={keydown} label={t('Danh sách file trong torrent')}>
+        <VirtualList bind:this={listRef} items={library.entries} groups={library.groups} heading={groupHeading} rowHeight={52} key={(e) => e.key} onkeydown={keydown} label={t('Danh sách file trong torrent')}>
           {#snippet row(entry: Entry)}
             {@const cloud = library.cloudView(entry.draft, entry.file?.id)}
             <div class="cols item row-glass" class:on={library.selected.has(entry.key)} role="option" aria-selected={library.selected.has(entry.key)} tabindex="-1"
@@ -530,7 +579,7 @@
                 <span>{sizeLabel(entry)}</span>
                 {#if fileCountLabel(entry)}<span class="caption ell">{fileCountLabel(entry)}</span>{/if}
               </div>
-              <span class="caption">{dateLabel(entry)}</span>
+              <span class="caption" title={entry.addedAt ? new Date(entry.addedAt).toLocaleString(languageTag(app.settings.language)) : undefined}>{dateLabel(entry)}</span>
               <div class="type-status">
                 {@render localStatus(entry)}
                 {#if showsHostBar(entry, cloud)}{@render hostProgress(cloud, entry)}{/if}
@@ -589,7 +638,7 @@
   .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
   .actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
   .add { flex: none; padding: 16px 18px; margin-bottom: 16px; position: relative; overflow: hidden; }
-  .label { display: block; margin-bottom: 8px; }
+  .label { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
   .add-grid { display: grid; grid-template-columns: 1fr 190px; gap: 20px; }
   .input .row { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
   .spacer { flex: 1; }
@@ -643,6 +692,9 @@
   .cols { display: grid; grid-template-columns: 46px minmax(180px, 1fr) 112px 100px 132px 210px; align-items: center; padding: 0 16px 0 0; }
   .head-row { height: 34px; margin: 0 8px; color: var(--muted); font-size: 11px; font-weight: 600; }
   .body { flex: 1; min-height: 0; position: relative; }
+  .group-heading { display: flex; align-items: center; gap: 12px; height: 100%; padding: 0 20px; font-size: 12px; color: var(--muted); }
+  .group-heading b { color: var(--ink); font-size: 13px; }
+  .group-heading::after { content: ''; flex: 1; height: 1px; background: var(--track); }
   .item { height: 48px; cursor: default; }
   .item input { justify-self: center; }
   .name { display: flex; align-items: center; gap: 12px; min-width: 0; }

@@ -31,9 +31,13 @@ tempfile = "3"
 sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
+clipboard-win = { version = "5.4", features = ["monitor"] }
 keyring = { version = "3", features = ["windows-native"] }
 # Paints the native title bar in the app's colors (src/theme.rs).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
+
+[target.'cfg(not(windows))'.dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }

@@ -120,6 +120,8 @@ export interface Settings {
   libraryProviders: Provider[];
   /** Reuse `libraryProviders` without asking. */
   rememberLibraryProviders: boolean;
+  /** Fixed destinations while clipboard import is on. Empty means disabled. */
+  clipboardProviders: Provider[];
   /** PikPak CLI executable; empty searches PATH and the installer folders. */
   pikpakCliPath: string;
 }

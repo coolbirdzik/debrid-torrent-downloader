@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CloudUpdate, Draft, Job, Snapshot } from './types';
 import { draftId } from './browser';
+import { defaultGrouping, loadGrouping } from './grouping';
 
 const mocks = vi.hoisted(() => ({
   bootstrap: vi.fn(), libraryRefresh: vi.fn(), libraryRemove: vi.fn(), libraryUpdate: vi.fn(), libraryRetry: vi.fn(), queueAdd: vi.fn(), queueStart: vi.fn(),
@@ -35,12 +36,114 @@ beforeEach(async () => {
     return Promise.resolve(() => {});
   });
   library.resetNavigation();
+  library.grouping = { ...defaultGrouping };
   library.source = 'all';
   library.setStatus('all');
   library.refreshing = false;
   library.clearing = false;
   app.page = 'library';
   await app.init();
+});
+
+describe('Clipboard import', () => {
+  it('pins the displayed services without changing manual import or the input', async () => {
+    const initial = snapshot([]);
+    app.apply({ ...initial, accounts: [
+      { provider: 'realDebrid', hasToken: true, user: null },
+      { provider: 'torBox', hasToken: true, user: null }
+    ], settings: { ...initial.settings, libraryProviders: ['realDebrid', 'torBox', 'pikPak'], rememberLibraryProviders: true } });
+    mocks.updateSettings.mockImplementation(async (patch) => ({ ...app.settings, ...patch }));
+    expect(app.settings.clipboardProviders).toEqual([]);
+    expect(app.clipboardTargets).toEqual(['realDebrid', 'torBox']);
+    await app.setClipboard(true);
+    expect(mocks.updateSettings).toHaveBeenCalledWith({ clipboardProviders: ['realDebrid', 'torBox'] });
+    app.settings = { ...app.settings, rememberLibraryProviders: false, provider: 'torBox' };
+    expect(app.clipboardTargets).toEqual(['realDebrid', 'torBox']);
+    library.input = 'manual draft';
+    emitDraft(draft());
+    expect(library.input).toBe('manual draft');
+    expect(app.library).toHaveLength(1);
+    await app.setClipboard(false);
+    expect(app.settings.clipboardProviders).toEqual([]);
+    expect(app.clipboardTargets).toEqual(['torBox']);
+    library.input = '';
+    app.apply(initial);
+  });
+
+  it('uses the selected provider without accounts and keeps the switch off on failure', async () => {
+    mocks.updateSettings.mockResolvedValue(app.settings);
+    await app.setClipboard(true);
+    expect(mocks.updateSettings).toHaveBeenCalledWith({ clipboardProviders: [app.settings.provider] });
+    expect(app.settings.clipboardProviders).toEqual([]);
+    expect(app.toasts.at(-1)?.tone).toBe('error');
+  });
+});
+
+describe('Library sorting', () => {
+  it('toggles grouping without changing filters, selection or active sorts and recomputes status groups', () => {
+    app.apply(snapshot([ready(), ready({ provider: 'torBox', downloadedFileIds: [1] })]));
+    library.setVideosOnly(true);
+    library.columnSorts = [{ column: 'size', direction: 'desc' }, { column: 'added', direction: 'desc' }];
+    const original = library.entries.map(e => e.key);
+    library.select(library.entries[0], { ctrl: false, shift: false });
+    library.setGrouping({ field: 'source', enabled: true, direction: 'asc' });
+    expect(library.groups.map(g => g.key)).toEqual(['Real-Debrid', 'TorBox']);
+    library.setGrouping({ field: 'status' });
+    expect(library.groups.map(g => g.key)).toEqual(['done', 'new']);
+    library.setGrouping({ enabled: false });
+    expect(library.groups).toHaveLength(0);
+    expect(library.entries.map(e => e.key)).toEqual(original);
+    expect(library.selectedEntries[0].key).toBe(original[0]);
+    expect(library.videosOnly).toBe(true);
+    expect(library.columnSorts.map(s => s.column)).toEqual(['size', 'added']);
+    library.setGrouping({ enabled: true });
+    emitDraft(ready({ downloadedFileIds: [1] }));
+    expect(library.groups.map(g => [g.key, g.count])).toEqual([['done', 2]]);
+    library.setSource('torBox');
+    expect(library.groups.map(g => g.count)).toEqual([1]);
+    library.setSearch('unknown');
+    expect(library.groups).toHaveLength(0);
+  });
+
+  it('restores a disabled group and rejects malformed saved settings', () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('localStorage', { setItem: (key: string, value: string) => data.set(key, value), getItem: (key: string) => data.get(key) });
+    try {
+      library.setGrouping({ enabled: true, field: 'source', threshold: 512 * 1024 ** 2, direction: 'asc' });
+      expect(loadGrouping()).toEqual(library.grouping);
+      library.setGrouping({ enabled: false });
+      expect(loadGrouping()).toEqual(library.grouping);
+      for (const value of ['{', JSON.stringify({ ...library.grouping, field: 'invalid' }), JSON.stringify({ ...library.grouping, threshold: 0 })]) {
+        data.forEach((_, key) => data.set(key, value));
+        expect(loadGrouping()).toEqual(defaultGrouping);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('opens files across torrents from a single folder and orders each local day by size', () => {
+    const sample = (name: string, day: number, hour: number, bytes: number) => ready({
+      name, sourceKey: name, addedAt: new Date(2026, 11, day, hour).toISOString(),
+      files: [{ id: 1, path: '/' + name + '.mkv', bytes, selected: 1 }]
+    });
+    app.apply(snapshot([sample('Morning', 27, 0, 800), sample('Evening', 27, 22, 600), sample('Yesterday', 26, 23, 900)]));
+    library.open(library.entries[0]);
+    const previous = library.location.draft;
+    library.setVideosOnly(true);
+    library.setSearch('mkv');
+    library.showAllSorted('time');
+    expect(library.entries.map(entry => entry.size)).toEqual([600, 800, 900]);
+    library.showAllSorted('day');
+    expect(library.location).toEqual({ draft: null, path: '', flat: true });
+    expect(library.search).toBe('mkv');
+    expect(library.videosOnly).toBe(true);
+    expect(library.entries.map(entry => entry.size)).toEqual([800, 600, 900]);
+    library.showAllSorted('size');
+    expect(library.entries.map(entry => entry.size)).toEqual([600, 800, 900]);
+    library.goBack();
+    expect(library.location.draft).toBe(previous);
+  });
 });
 
 describe('Library removal', () => {

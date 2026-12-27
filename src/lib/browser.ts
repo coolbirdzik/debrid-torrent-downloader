@@ -13,12 +13,12 @@ export function presetColumn(mode: SortMode): ColumnSort {
     : { column: 'added', direction: mode === 'added-desc' ? 'desc' : 'asc' };
 }
 
-/** Click order determines priority. Reversing a direction keeps the column in place. */
+/** Column order controls sorting within each group, and across the whole list when grouping is off. */
 export function cycleColumnSort(sorts: readonly ColumnSort[], column: SortColumn): ColumnSort[] {
-  const current = sorts.find((sort) => sort.column === column);
+  const current = sorts.find(sort => sort.column === column);
   if (!current) return [...sorts, { column, direction: 'desc' }];
-  if (current.direction === 'asc') return sorts.filter((sort) => sort.column !== column);
-  return sorts.map((sort) => sort.column === column ? { column, direction: 'asc' } : sort);
+  if (current.direction === 'asc') return sorts.filter(sort => sort.column !== column);
+  return sorts.map(sort => sort.column === column ? { column, direction: 'asc' } : sort);
 }
 
 /** Which service's torrents the Library shows. */
@@ -410,8 +410,6 @@ export function sortEntries(entries: Entry[], drafts: Draft[], query: Pick<Brows
   const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
   const sorts = query.columnSorts.length ? query.columnSorts : [presetColumn(query.sort)];
   const dateDirection = sorts.find((sort) => sort.column === 'added')?.direction;
-  // Added displays minutes. Let subsequent columns sort all rows sharing that visible time.
-  const addedMinute = (entry: Entry) => Math.floor(entry.addedAt / 60_000);
   // Search can mix pending torrents with files. Both inherit the local Library addition time.
   const dateFirst = sorts[0].column === 'added';
   const bySize = sorts.some((sort) => sort.column === 'size');
@@ -422,16 +420,14 @@ export function sortEntries(entries: Entry[], drafts: Draft[], query: Pick<Brows
       if (column === 'size' && left.pending !== right.pending) return left.pending ? 1 : -1;
       const value =
         column === 'size' ? left.size - right.size
-        : column === 'added' ? addedMinute(left) - addedMinute(right)
+        : column === 'added' ? left.addedAt - right.addedAt
         : column === 'status' ? collator.compare(statusText(left), statusText(right))
         : column === 'source' ? collator.compare(providerLabel(left.draft.provider), providerLabel(right.draft.provider))
         : collator.compare(left.name, right.name);
       if (value) return direction === 'desc' ? -value : value;
     }
-    // Preserve exact chronology for Added alone and for ties across all selected columns.
     if (dateDirection) {
-      const order = left.addedAt - right.addedAt ||
-        (position.get(draftId(left.draft)) ?? 0) - (position.get(draftId(right.draft)) ?? 0);
+      const order = (position.get(draftId(left.draft)) ?? 0) - (position.get(draftId(right.draft)) ?? 0);
       if (order) return dateDirection === 'desc' ? -order : order;
     }
     return collator.compare(left.name, right.name) || collator.compare(left.location, right.location);

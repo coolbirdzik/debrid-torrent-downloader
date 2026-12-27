@@ -68,6 +68,7 @@ export interface Events {
   'update-progress': import('./types').UpdateProgress;
   jobs: Job[];
   'jobs-removed': string[];
+  'clipboard-added': number;
   draft: Draft;
   marks: Marks[];
   inspect: { running: boolean; done: number; total: number };

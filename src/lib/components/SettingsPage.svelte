@@ -14,6 +14,7 @@
   import RealDebridAccount from './RealDebridAccount.svelte';
   import PikPakAccount from './PikPakAccount.svelte';
   import PikPakConnect from './PikPakConnect.svelte';
+  import ClipboardImport from './ClipboardImport.svelte';
 
   let token = $state('');
   let folder = $state(app.settings.outputDirectory);
@@ -93,6 +94,8 @@
 
       <div class="card block">
         <h2 class="section">{t('Thư viện')}</h2>
+        <ClipboardImport />
+        <p class="caption">{t('Tự thêm link magnet và URL .torrent mới sao chép, kể cả khi thu nhỏ cửa sổ.')}</p>
         <label class="check">
           <input type="checkbox" checked={app.settings.deleteCloudOnLibraryRemove} onchange={(e) => app.setSettings({ deleteCloudOnLibraryRemove: e.currentTarget.checked })} />{t('Xóa trên cloud khi bỏ khỏi thư viện')}
         </label>

@@ -1,4 +1,5 @@
 mod app;
+mod clipboard;
 mod update;
 mod theme;
 mod taskbar;
@@ -34,7 +35,7 @@ fn bootstrap(app: Shared) -> Snapshot {
 
 #[tauri::command]
 fn update_settings(app: Shared, patch: SettingsPatch) -> Settings {
-    app.update_settings(patch)
+    app.inner().update_settings(patch)
 }
 
 #[tauri::command]
